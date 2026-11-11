@@ -132,7 +132,7 @@ export class DashboardService {
           edition: (parsed.OS?.Caption || '').replace('Microsoft Windows ', ''),
           version: parsed.OS?.Version || '10.0',
           buildNumber: parsed.OS?.BuildNumber || 'N/A',
-          installDate: parsed.OS?.LastBootUpTime || new Date().toISOString(),
+          installDate: parsed.OS?.InstallDate || '',
           arch: parsed.OS?.OSArchitecture || '64-Bit',
           uptimeSeconds
         },
@@ -153,12 +153,7 @@ export class DashboardService {
           logicalProcessors: parsed.CPU?.NumberOfLogicalProcessors || os.cpus().length,
           maxClockSpeedMHz: parsed.CPU?.MaxClockSpeed || 0
         },
-        gpus: gpus.length > 0 ? gpus : [{
-          name: 'Standard-Grafikkarte',
-          driverVersion: '1.0',
-          adapterRAMMB: 0,
-          status: 'OK'
-        }],
+        gpus,
         ram: {
           totalBytes: totalRamBytes,
           freeBytes: freeRamBytes,
@@ -220,89 +215,47 @@ export class DashboardService {
     }
   }
 
+  /** Only what Node itself knows; everything else is empty or null ("unknown"), never invented. */
   private getFallbackSystemInfo(): SystemInfo {
     const totalRam = os.totalmem()
     const freeRam = os.freemem()
     const usedRam = totalRam - freeRam
+    const cpus = os.cpus()
 
     return {
       os: {
-        name: 'Microsoft Windows 11',
-        edition: 'Pro',
+        name: os.version(),
+        edition: '',
         version: os.release(),
-        buildNumber: os.release(),
-        installDate: new Date().toISOString(),
+        buildNumber: os.release().split('.')[2] || 'N/A',
+        installDate: '',
         arch: os.arch(),
         uptimeSeconds: Math.floor(os.uptime())
       },
-      activation: {
-        isActivated: true,
-        statusText: 'Aktiviert',
-        licenseType: 'Digital License'
-      },
-      computer: {
-        name: os.hostname(),
-        workgroupOrDomain: 'WORKGROUP',
-        isDomainJoined: false
-      },
+      activation: { isActivated: null, statusText: 'Unbekannt', licenseType: 'Unbekannt' },
+      computer: { name: os.hostname(), workgroupOrDomain: '', isDomainJoined: false },
       cpu: {
-        name: os.cpus()[0]?.model || 'Generic Processor',
-        manufacturer: 'GenuineIntel',
-        cores: os.cpus().length,
-        logicalProcessors: os.cpus().length,
-        maxClockSpeedMHz: os.cpus()[0]?.speed || 3000
+        name: cpus[0]?.model || 'Prozessor',
+        manufacturer: '',
+        cores: cpus.length,
+        logicalProcessors: cpus.length,
+        maxClockSpeedMHz: cpus[0]?.speed || 0
       },
-      gpus: [
-        {
-          name: 'DirectX 12 Grafikgerät',
-          driverVersion: 'WDDM 3.0',
-          adapterRAMMB: 4096,
-          status: 'OK'
-        }
-      ],
+      gpus: [],
       ram: {
         totalBytes: totalRam,
         freeBytes: freeRam,
         usedBytes: usedRam,
         usagePercent: Math.round((usedRam / totalRam) * 100),
-        speedMHz: 3200,
-        type: 'DDR4',
-        slotsUsed: 2,
-        totalSlots: 4
+        speedMHz: 0,
+        type: '',
+        slotsUsed: 0,
+        totalSlots: 0
       },
-      disks: [
-        {
-          friendlyName: 'System SSD',
-          mediaType: 'SSD',
-          healthStatus: 'Healthy',
-          sizeBytes: 512000000000,
-          busType: 'NVMe'
-        }
-      ],
-      volumes: [
-        {
-          driveLetter: 'C:',
-          label: 'Windows',
-          fileSystem: 'NTFS',
-          sizeBytes: 512000000000,
-          freeBytes: 250000000000,
-          usedBytes: 262000000000,
-          usagePercent: 51,
-          isSystemDrive: true
-        }
-      ],
-      bios: {
-        manufacturer: 'System BIOS',
-        version: '1.0',
-        releaseDate: '2024-01-01',
-        serialNumber: 'Default'
-      },
-      security: {
-        tpmPresent: true,
-        tpmEnabled: true,
-        tpmVersion: '2.0',
-        secureBootEnabled: true
-      }
+      disks: [],
+      volumes: [],
+      bios: { manufacturer: 'N/A', version: 'N/A', releaseDate: 'N/A', serialNumber: 'N/A' },
+      security: { tpmPresent: null, tpmEnabled: null, tpmVersion: 'N/A', secureBootEnabled: null }
     }
   }
 }

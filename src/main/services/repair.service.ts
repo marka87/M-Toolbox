@@ -2,7 +2,7 @@ import { spawn } from 'child_process'
 import * as fs from 'fs'
 import * as path from 'path'
 import * as os from 'os'
-import { execAsync } from '../utils/exec'
+import { execAsync, execFileAsync } from '../utils/exec'
 import { powershellService } from './powershell.service'
 import type {
   RepairActionItem,
@@ -326,14 +326,20 @@ export class RepairService {
       Start-Transcript -Path "${tempLog}" -Append
       Write-Host "M-Toolbox Reparatur: ${action.title}" -ForegroundColor Cyan
       ${commandInfo.command}
+      $code = [int]$LASTEXITCODE
       Stop-Transcript
+      exit $code
     `.trim()
 
     const scriptBase64 = Buffer.from(elevatedScript, 'utf16le').toString('base64')
 
     try {
-      const psRunner = `Start-Process powershell.exe -Verb RunAs -Wait -ArgumentList '-NoProfile', '-EncodedCommand', '${scriptBase64}'`
-      await powershellService.runPowerShell(psRunner, 1800000)
+      // -PassThru gives the elevated exit code; a declined UAC prompt throws and prints no code
+      const psRunner = `$p = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -ArgumentList '-NoProfile', '-EncodedCommand', '${scriptBase64}' -ErrorAction Stop; [Console]::Out.Write("__EXIT__" + $p.ExitCode)`
+      const out = await powershellService.runPowerShell(psRunner, 1800000)
+      const match = /__EXIT__(-?\d+)/.exec(out)
+      if (!match) throw new Error('UAC-Bestätigung wurde abgebrochen.')
+      const exitCode = Number(match[1])
 
       if (fs.existsSync(tempLog)) {
         try {
@@ -352,17 +358,18 @@ export class RepairService {
         }
       }
 
-      onLog?.({
-        actionId: action.id,
-        text: `[ERFOLG] Erhöhte Ausführung von "${action.title}" abgeschlossen.`,
-        type: 'success'
-      })
+      // Same rule as runDirect: SFC exits with 1 when it found and repaired files
+      const success = exitCode === 0 || (action.id === 'sfc_scannow' && exitCode === 1)
+      const message = success
+        ? `Aktion "${action.title}" erfolgreich mit Administratorrechten ausgeführt (Exit-Code ${exitCode}).`
+        : `Aktion "${action.title}" beendet mit Fehlercode ${exitCode}.`
+      onLog?.({ actionId: action.id, text: message, type: success ? 'success' : 'error' })
 
       return {
         actionId: action.id,
-        success: true,
-        message: `Aktion "${action.title}" erfolgreich mit Administratorrechten ausgeführt.`,
-        exitCode: 0,
+        success,
+        message,
+        exitCode,
         durationMs: Date.now() - startTime
       }
     } catch (err: any) {
@@ -386,20 +393,23 @@ export class RepairService {
    * M-Toolbox mit Administratorrechten neu starten
    */
   async restartAsAdmin(): Promise<void> {
+    const q = (s: string) => `'${s.replace(/'/g, "''")}'`
     const execPath = process.execPath
     const isPackaged = !process.defaultApp
+    const devCmd = path.join(process.cwd(), 'dev.cmd')
 
+    let psCmd: string
     if (isPackaged) {
-      execAsync(`powershell -NoProfile -Command "Start-Process '${execPath}' -Verb RunAs"`).catch(() => {})
-    } else {
+      psCmd = `Start-Process -FilePath ${q(execPath)} -Verb RunAs`
+    } else if (fs.existsSync(devCmd)) {
       // Entwicklungsmodus: dev.cmd im Projektordner mit RunAs starten
-      const devCmd = path.join(process.cwd(), 'dev.cmd')
-      if (fs.existsSync(devCmd)) {
-        execAsync(`powershell -NoProfile -Command "Start-Process cmd.exe -ArgumentList '/c', '${devCmd}' -Verb RunAs"`).catch(() => {})
-      } else {
-        execAsync(`powershell -NoProfile -Command "Start-Process '${execPath}' -ArgumentList '${process.argv.slice(1).join("' '")}' -Verb RunAs"`).catch(() => {})
-      }
+      psCmd = `Start-Process cmd.exe -ArgumentList '/c', ${q(devCmd)} -Verb RunAs`
+    } else {
+      psCmd = `Start-Process -FilePath ${q(execPath)} -ArgumentList ${process.argv.slice(1).map(q).join(', ')} -Verb RunAs`
     }
+
+    // Start-Process fails when the UAC prompt is declined: then this app keeps running
+    await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$ErrorActionPreference = 'Stop'; ${psCmd}`])
 
     setTimeout(() => {
       process.exit(0)

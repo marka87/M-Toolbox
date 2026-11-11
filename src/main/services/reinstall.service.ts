@@ -59,7 +59,12 @@ export class ReinstallService {
     const result = await this.powershell.executeCommand(
       'Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber,InstallDate,LastBootUpTime,OSArchitecture,CSName | ConvertTo-Json -Compress'
     )
-    const system = await readJson<Record<string, unknown>>(result.stdout || '', {})
+    let system: Record<string, unknown> = {}
+    try {
+      system = JSON.parse(result.stdout)
+    } catch {
+      // keep empty
+    }
     onProgress?.({ phase: 'discover', percent: 100, message: 'Ermittlung abgeschlossen.' })
     return { apps, drivers, system, tweaks: activeTweaks }
   }
@@ -93,10 +98,14 @@ export class ReinstallService {
         await fs.mkdir(driversDir, { recursive: true })
 
         try {
-          const exportResult = await driverService.exportDrivers(driversDir, '*')
-          hasPhysicalDrivers = exportResult.success && exportResult.exportedCount > 0
+          await driverService.exportDrivers(driversDir, '*')
         } catch (err) {
           console.warn('[ReinstallService] Fehler beim Treiber-Export:', err)
+        }
+        // Count what is on disk: pnputil's summary text depends on the Windows language
+        hasPhysicalDrivers = (await fs.readdir(driversDir).catch(() => [])).length > 0
+        if (!hasPhysicalDrivers) {
+          onProgress?.({ phase: 'drivers', percent: 30, message: 'Keine Treiber exportiert (Administratorrechte nötig?).' })
         }
       }
 
@@ -208,12 +217,21 @@ export class ReinstallService {
           const stats = await fs.stat(driversDir)
           if (stats.isDirectory()) {
             onProgress?.({ phase: 'drivers', percent: 15, message: 'Installiere OEM-Treiber (pnputil) …' })
-            await this.powershell.executeCommand(
-              `pnputil /add-driver ${quote(path.join(driversDir, '*.inf'))} /subdirs /install`,
+            const res = await this.powershell.executeCommand(
+              `pnputil /add-driver ${quote(path.join(driversDir, '*.inf'))} /subdirs /install; exit $LASTEXITCODE`,
               300000
             )
-            installedDrivers = manifest.driverCount
-            onProgress?.({ phase: 'drivers', percent: 30, message: 'OEM-Treiber erfolgreich installiert.' })
+            // 3010 = installed, restart needed
+            if (res.exitCode === 0 || res.exitCode === 3010) {
+              installedDrivers = manifest.driverCount
+              onProgress?.({ phase: 'drivers', percent: 30, message: 'OEM-Treiber erfolgreich installiert.' })
+            } else {
+              onProgress?.({
+                phase: 'drivers',
+                percent: 30,
+                message: `Treiber-Installation fehlgeschlagen (Code ${res.exitCode}, Administratorrechte nötig?).`
+              })
+            }
           }
         } catch (err) {
           console.warn('[ReinstallService] Fehler bei Treiber-Installation:', err)
@@ -223,11 +241,20 @@ export class ReinstallService {
       // 2. WLAN-Profile wiederherstellen
       const wifiDir = path.join(root, 'wifi')
       try {
-        const wifiProfiles = await fs.readdir(wifiDir)
+        const wifiProfiles = (await fs.readdir(wifiDir)).filter((f) => f.endsWith('.xml'))
+        let failedProfiles = 0
         for (const profileFile of wifiProfiles) {
-          if (profileFile.endsWith('.xml')) {
-            await this.powershell.executeCommand(`netsh wlan add profile filename=${quote(path.join(wifiDir, profileFile))} user=all`).catch(() => undefined)
-          }
+          const res = await this.powershell
+            .executeCommand(`netsh wlan add profile filename=${quote(path.join(wifiDir, profileFile))} user=all; exit $LASTEXITCODE`)
+            .catch(() => null)
+          if (res?.exitCode !== 0) failedProfiles++
+        }
+        if (failedProfiles > 0) {
+          onProgress?.({
+            phase: 'drivers',
+            percent: 35,
+            message: `${failedProfiles} von ${wifiProfiles.length} WLAN-Profilen nicht wiederhergestellt (Administratorrechte nötig?).`
+          })
         }
       } catch {
         // ignore

@@ -180,8 +180,9 @@ export const TWEAK_DEFINITIONS: TweakDefinition[] = [
   },
   {
     id: 'disable_activity_history',
-    title: 'Windows Aktivitätsverlauf deaktivieren',
-    description: 'Unterbindet das Protokollieren des App- und Dokumentverlaufs sowie die Synchronisation mit dem Microsoft-Konto.',
+    // The id stays for saved archives; the setting is "tailored experiences", not the activity history
+    title: 'Maßgeschneiderte Erfahrungen deaktivieren',
+    description: 'Verhindert, dass Microsoft Ihre Diagnosedaten für persönliche Tipps, Werbung und Empfehlungen nutzt.',
     category: 'privacy',
     recommendedValue: true,
     requiresRestart: 'none',
@@ -202,7 +203,10 @@ export const TWEAK_DEFINITIONS: TweakDefinition[] = [
     dangerLevel: 'safe',
     psReadExpression: '((Get-ItemProperty -Path "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection" -ErrorAction SilentlyContinue).AllowTelemetry -eq 0)',
     getApplyScript: (val) =>
-      `$p = "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection"; if (!(Test-Path $p)) { New-Item -Path $p -Force | Out-Null }; Set-ItemProperty -Path $p -Name "AllowTelemetry" -Value ${val ? 0 : 3} -Type DWord`
+      // Off removes the policy: writing 3 would force full telemetry and lock the Windows setting
+      val
+        ? '$p = "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection"; if (!(Test-Path $p)) { New-Item -Path $p -Force | Out-Null }; Set-ItemProperty -Path $p -Name "AllowTelemetry" -Value 0 -Type DWord'
+        : 'Remove-ItemProperty -Path "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection" -Name "AllowTelemetry" -ErrorAction SilentlyContinue'
   },
 
   // --- 4. Gaming & Performance ---
@@ -344,8 +348,21 @@ export class TweakService {
     }
 
     try {
-      const script = def.getApplyScript(value)
-      await this.runPowerShell(script, 15000)
+      // Write errors are not reported by PowerShell here (e.g. HKLM without admin), so read the value back
+      const script = `${def.getApplyScript(value)}\n[Console]::Out.WriteLine("__TWEAK__" + [bool](${def.psReadExpression}))`
+      const out = await this.runPowerShell(script, 15000)
+      const actual = /__TWEAK__True/i.test(out)
+      if (actual !== value) {
+        return {
+          tweakId,
+          success: false,
+          newValue: actual,
+          message: def.requiresAdmin
+            ? `Tweak "${def.title}" wurde nicht geändert (Administratorrechte nötig).`
+            : `Tweak "${def.title}" wurde nicht geändert.`,
+          requiresRestart: 'none'
+        }
+      }
 
       return {
         tweakId,
@@ -371,35 +388,22 @@ export class TweakService {
    */
   public async applyRecommended(): Promise<BatchTweakResult> {
     const recommendedDefs = TWEAK_DEFINITIONS.filter((t) => t.recommendedValue === true)
-    const failedIds: string[] = []
-    let updatedCount = 0
-    let requiresRestart = false
-
-    // Group non-admin scripts for fast batch execution
-    const scripts = recommendedDefs.map((def) => def.getApplyScript(true))
-    const fullScript = scripts.join(';\n')
 
     try {
-      await powershellService.runPowerShell(fullScript, 20000)
-      updatedCount = recommendedDefs.length
-      requiresRestart = recommendedDefs.some((t) => t.requiresRestart === 'explorer')
+      await powershellService.runPowerShell(recommendedDefs.map((def) => def.getApplyScript(true)).join(';\n'), 20000)
     } catch (err) {
-      console.error('Batch apply failed, falling back to individual execution:', err)
-      for (const def of recommendedDefs) {
-        const res = await this.setTweak(def.id, true)
-        if (res.success) {
-          updatedCount++
-          if (def.requiresRestart === 'explorer') requiresRestart = true
-        } else {
-          failedIds.push(def.id)
-        }
-      }
+      console.error('Batch apply failed:', err)
     }
+
+    // Count what actually changed: failed writes (e.g. HKLM without admin) are not reported by PowerShell
+    const current = new Map((await this.getAllTweaks()).map((t) => [t.id, t.value]))
+    const applied = recommendedDefs.filter((def) => current.get(def.id) === true)
+    const failedIds = recommendedDefs.filter((def) => current.get(def.id) !== true).map((def) => def.id)
 
     return {
       success: failedIds.length === 0,
-      updatedCount,
-      requiresRestart,
+      updatedCount: applied.length,
+      requiresRestart: applied.some((t) => t.requiresRestart === 'explorer'),
       failedIds
     }
   }

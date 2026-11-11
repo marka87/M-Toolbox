@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import { app, shell } from 'electron'
 import { PowerShellService, psQuote } from './powershell.service'
 import { SoftwareService } from './software.service'
+import { isSafePsArg } from '../utils/ps-safe'
 import type {
   BackupPayload,
   BackupSummary,
@@ -304,7 +305,8 @@ export class BackupService {
         onProgress({ type: 'info', line: 'Stelle Windows Explorer-Einstellungen wieder her...' })
         const regLines: string[] = []
         for (const [k, v] of Object.entries(payload.explorer)) {
-          if (typeof v === 'number') {
+          // Backup files come from outside: only plain value names and whole numbers reach PowerShell
+          if (/^\w+$/.test(k) && Number.isInteger(v)) {
             regLines.push(`Set-ItemProperty -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced" -Name ${psQuote(k)} -Value ${v} -Type DWord -Force`)
           }
         }
@@ -331,8 +333,8 @@ export class BackupService {
         const imgBuffer = Buffer.from(payload.wallpaper.dataBase64, 'base64')
         fs.writeFileSync(wpTargetPath, imgBuffer)
 
-        const style = payload.wallpaper.style || '10'
-        const tile = payload.wallpaper.tile || '0'
+        const style = /^\d+$/.test(String(payload.wallpaper.style)) ? payload.wallpaper.style : '10'
+        const tile = /^\d+$/.test(String(payload.wallpaper.tile)) ? payload.wallpaper.tile : '0'
 
         await this.ps.executeCommand(`
           Set-ItemProperty -Path "HKCU:\\Control Panel\\Desktop" -Name WallpaperStyle -Value ${psQuote(String(style))}
@@ -360,14 +362,19 @@ export class BackupService {
 
         let installedCount = 0
         for (const font of payload.fonts) {
-          if (font.dataBase64 && font.fileName) {
-            // basename: a backup file must never write outside the fonts folder (e.g. into Startup)
-            const fontPath = path.join(userFontsDir, path.basename(font.fileName))
+          // A file name only (never a path out of the fonts folder, e.g. into Startup), and only plain names
+          const fileName = typeof font.fileName === 'string' ? path.basename(font.fileName) : ''
+          const fontRegName = font.fontName || fileName.replace(/\.(ttf|otf)$/i, ' (TrueType)')
+          if (!/\.(ttf|otf)$/i.test(fileName) || !isSafePsArg(fileName) || !isSafePsArg(fontRegName)) {
+            onProgress({ type: 'stderr', line: `Schriftart übersprungen (ungültiger Name): ${String(font.fileName)}` })
+            continue
+          }
+          if (font.dataBase64) {
+            const fontPath = path.join(userFontsDir, fileName)
             const buf = Buffer.from(font.dataBase64, 'base64')
             fs.writeFileSync(fontPath, buf)
 
             // Register in HKCU Fonts
-            const fontRegName = font.fontName || font.fileName.replace(/\.(ttf|otf)$/i, ' (TrueType)')
             await this.ps.executeCommand(`
               Set-ItemProperty -Path "HKCU:\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Fonts" -Name ${psQuote(fontRegName)} -Value ${psQuote(fontPath)} -Force
             `)
@@ -387,6 +394,10 @@ export class BackupService {
       if (selection.powershellModules && payload.powershellModules?.length > 0) {
         onProgress({ type: 'info', line: `Stelle ${payload.powershellModules.length} PowerShell-Module wieder her...` })
         for (const mod of payload.powershellModules) {
+          if (typeof mod.name !== 'string' || !/^[\w.-]+$/.test(mod.name)) {
+            onProgress({ type: 'stderr', line: `Modul übersprungen (ungültiger Name): ${String(mod.name)}` })
+            continue
+          }
           onProgress({ type: 'info', line: `Installiere PowerShell-Modul: ${mod.name}...` })
           await new Promise<void>((res) => {
             this.ps.streamCommand(

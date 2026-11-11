@@ -210,10 +210,14 @@ export const DashboardPage: React.FC = () => {
               label={t.dashboard.winEdition}
               value={systemInfo?.os.name || t.dashboard.loading}
               badge={
-                <StatusBadge
-                  status={systemInfo?.activation.isActivated ? 'green' : 'red'}
-                  text={systemInfo?.activation.isActivated ? t.dashboard.activated : t.dashboard.notActivated}
-                />
+                systemInfo?.activation.isActivated === null ? (
+                  <StatusBadge status="yellow" text={t.dashboard.unknown} />
+                ) : (
+                  <StatusBadge
+                    status={systemInfo?.activation.isActivated ? 'green' : 'red'}
+                    text={systemInfo?.activation.isActivated ? t.dashboard.activated : t.dashboard.notActivated}
+                  />
+                )
               }
             />
             <InfoItem
@@ -251,11 +255,16 @@ export const DashboardPage: React.FC = () => {
             <InfoItem
               label={t.dashboard.tpm}
               value={
-                systemInfo?.security.tpmPresent
-                  ? t.dashboard.tpmVersion.replace('{version}', systemInfo.security.tpmVersion)
-                  : t.dashboard.tpmNotDetected
+                systemInfo?.security.tpmPresent === null
+                  ? t.dashboard.unknown
+                  : systemInfo?.security.tpmPresent
+                    ? t.dashboard.tpmVersion.replace('{version}', systemInfo.security.tpmVersion)
+                    : t.dashboard.tpmNotDetected
               }
               badge={
+                systemInfo?.security.tpmPresent === null ? (
+                  <StatusBadge status="yellow" text={t.dashboard.unknown} />
+                ) : (
                 <StatusBadge
                   status={
                     systemInfo?.security.tpmPresent && systemInfo.security.tpmEnabled
@@ -268,17 +277,28 @@ export const DashboardPage: React.FC = () => {
                       : t.dashboard.tpmDisabled
                   }
                 />
+                )
               }
             />
 
             <InfoItem
               label={t.dashboard.secureBoot}
-              value={systemInfo?.security.secureBootEnabled ? t.dashboard.secureBootProtected : t.dashboard.secureBootDisabled}
+              value={
+                systemInfo?.security.secureBootEnabled === null
+                  ? t.dashboard.unknown
+                  : systemInfo?.security.secureBootEnabled
+                    ? t.dashboard.secureBootProtected
+                    : t.dashboard.secureBootDisabled
+              }
               badge={
-                <StatusBadge
-                  status={systemInfo?.security.secureBootEnabled ? 'green' : 'red'}
-                  text={systemInfo?.security.secureBootEnabled ? t.dashboard.activated : t.dashboard.tpmDisabled}
-                />
+                systemInfo?.security.secureBootEnabled === null ? (
+                  <StatusBadge status="yellow" text={t.dashboard.unknown} />
+                ) : (
+                  <StatusBadge
+                    status={systemInfo?.security.secureBootEnabled ? 'green' : 'red'}
+                    text={systemInfo?.security.secureBootEnabled ? t.dashboard.activated : t.dashboard.tpmDisabled}
+                  />
+                )
               }
             />
 

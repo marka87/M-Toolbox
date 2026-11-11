@@ -9,7 +9,8 @@ export interface OSInfo {
 }
 
 export interface ActivationInfo {
-  isActivated: boolean
+  /** null = unknown (system query failed) */
+  isActivated: boolean | null
   statusText: string
   licenseType: string
 }
@@ -72,11 +73,12 @@ export interface BIOSInfo {
   serialNumber: string
 }
 
+/** null = unknown (system query failed) */
 export interface SecurityInfo {
-  tpmPresent: boolean
-  tpmEnabled: boolean
+  tpmPresent: boolean | null
+  tpmEnabled: boolean | null
   tpmVersion: string
-  secureBootEnabled: boolean
+  secureBootEnabled: boolean | null
 }
 
 export interface SystemInfo {

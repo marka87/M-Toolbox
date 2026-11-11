@@ -8,10 +8,13 @@ import ts from 'typescript'
 
 // Load the real SoftwareService (not a copy); its PowerShell import is transpiled next to it
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mtb-winget-'))
-for (const name of ['powershell.service', 'software.service']) {
-  const source = fs.readFileSync(new URL(`../src/main/services/${name}.ts`, import.meta.url), 'utf8')
+for (const file of ['services/powershell.service', 'services/software.service', 'utils/ps-safe']) {
+  const source = fs.readFileSync(new URL(`../src/main/${file}.ts`, import.meta.url), 'utf8')
   const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
-  fs.writeFileSync(path.join(dir, `${name}.mjs`), js.replace("'./powershell.service'", "'./powershell.service.mjs'"))
+  fs.writeFileSync(
+    path.join(dir, `${path.basename(file)}.mjs`),
+    js.replace("'./powershell.service'", "'./powershell.service.mjs'").replace("'../utils/ps-safe'", "'./ps-safe.mjs'")
+  )
 }
 const { SoftwareService } = await import(pathToFileURL(path.join(dir, 'software.service.mjs')))
 
@@ -67,8 +70,9 @@ describe('Software Center: winget calls run one at a time', () => {
     const s = SoftwareService.getInstance()
     const ps = fakePowerShell()
     s.ps = ps
-    await s.installPackage("x$(calc)'; calc; '’", () => {})
-    assert.ok(ps.calls[0].startsWith("winget install --id 'x$(calc)''; calc; ''’’' "), ps.calls[0])
+    // $(...) is refused by isSafePsArg (next tests); single quotes pass it and must stay plain text
+    await s.installPackage("x'; calc; '’", () => {})
+    assert.ok(ps.calls[0].startsWith("winget install --id 'x''; calc; ''’’' "), ps.calls[0])
   })
 
   test('a failed winget call does not block the next one', async () => {
@@ -79,5 +83,16 @@ describe('Software Center: winget calls run one at a time', () => {
     assert.deepEqual(await s.getInstalledPackages(), [])
     ps.executeCommand = async () => ({ stdout: '', stderr: '', exitCode: 0 })
     assert.deepEqual(await s.getAvailableUpdates(), [])
+  })
+
+  test('package ids that would change the PowerShell command are refused and never run', async () => {
+    const s = SoftwareService.getInstance()
+    const ps = fakePowerShell()
+    s.ps = ps
+    for (const id of ['x"; Start-Process calc; "', 'a$(calc)', 'a`b', 'a\nb', 'a“; calc']) {
+      assert.equal((await s.installPackage(id, () => {})).success, false, id)
+    }
+    assert.equal((await s.uninstallPackage('ARP\\Machine\\X64\\{1234}', () => {})).success, true)
+    assert.equal(ps.calls.length, 1)
   })
 })

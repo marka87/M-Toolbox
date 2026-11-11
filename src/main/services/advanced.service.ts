@@ -3,6 +3,8 @@ import * as path from 'path'
 import * as os from 'os'
 import { execAsync, execFileAsync } from '../utils/exec'
 import { parseStartupItemId, startupApprovedHex } from '../utils/startup-approved'
+import { parseHostsLine, mergeHostsContent } from '../utils/hosts'
+import { powershellService } from './powershell.service'
 import type {
   StartupItem,
   HostsEntry,
@@ -198,28 +200,11 @@ export class AdvancedService {
       const lines = rawContent.split(/\r?\n/)
       const entries: HostsEntry[] = []
 
+      // Ids must match the numbering in mergeHostsContent
       let index = 0
       for (const line of lines) {
-        const trimmed = line.trim()
-        if (!trimmed) continue
-
-        // Check if commented out
-        const isCommented = trimmed.startsWith('#')
-        const cleanLine = isCommented ? trimmed.replace(/^#\s*/, '') : trimmed
-
-        // Match IP Host format e.g. "127.0.0.1 localhost" or "::1 localhost"
-        const match = cleanLine.match(/^(\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b|::1|[a-fA-F0-9:]+)\s+([^\s#]+)(?:\s*#\s*(.*))?$/)
-
-        if (match) {
-          entries.push({
-            id: `entry_${index++}`,
-            ip: match[1],
-            host: match[2],
-            comment: match[3] || undefined,
-            isEnabled: !isCommented,
-            rawLine: line
-          })
-        }
+        const parsed = parseHostsLine(line)
+        if (parsed) entries.push({ id: `entry_${index++}`, ...parsed, rawLine: line })
       }
 
       return {
@@ -237,51 +222,41 @@ export class AdvancedService {
    * Saves updated entries to the hosts file with automatic backup.
    */
   public async saveHostsFile(entries: HostsEntry[]): Promise<{ success: boolean; message: string }> {
+    const tempFile = path.join(os.tmpdir(), `m_toolbox_hosts_${Date.now()}.tmp`)
     try {
-      // 1. Create backup hosts.bak if not exists or update it
+      const original = fs.existsSync(this.hostsPath) ? fs.readFileSync(this.hostsPath, 'utf8') : ''
+      const newContent = mergeHostsContent(original, entries)
+      // The first save keeps the original file; later saves never overwrite it
       const backupPath = `${this.hostsPath}.bak`
-      if (fs.existsSync(this.hostsPath)) {
-        fs.copyFileSync(this.hostsPath, backupPath)
-      }
 
-      // 2. Generate new hosts content
-      const lines: string[] = [
-        '# Copyright (c) 1993-2009 Microsoft Corp.',
-        '# Modified by M-Toolbox Advanced Tools',
-        '#',
-        '# IP-Adresse        Hostname                  Kommentar'
-      ]
-
-      for (const entry of entries) {
-        const prefix = entry.isEnabled ? '' : '# '
-        const commentPart = entry.comment ? `  # ${entry.comment}` : ''
-        lines.push(`${prefix}${entry.ip.padEnd(18)} ${entry.host}${commentPart}`)
-      }
-      lines.push('') // trailing newline
-
-      const newContent = lines.join('\r\n')
-
-      // 3. Write to temporary file first
-      const tempFile = path.join(os.tmpdir(), `m_toolbox_hosts_${Date.now()}.tmp`)
-      fs.writeFileSync(tempFile, newContent, 'utf8')
-
-      // 4. Try direct write, or fallback to elevated PowerShell Copy-Item
       try {
+        if (original && !fs.existsSync(backupPath)) fs.copyFileSync(this.hostsPath, backupPath)
         fs.writeFileSync(this.hostsPath, newContent, 'utf8')
-      } catch (writeErr) {
-        // Needs administrator permissions, copy via PowerShell RunAs
-        const psCmd = `Copy-Item -Path '${tempFile}' -Destination '${this.hostsPath}' -Force`
-        await execAsync(`powershell.exe -NoProfile -Command "Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile -Command \\\"${psCmd}\\\"' -Wait"`)
-      }
-
-      // Cleanup temp
-      if (fs.existsSync(tempFile)) {
-        fs.unlinkSync(tempFile)
+      } catch {
+        // The hosts folder needs admin rights: backup and copy run together in one elevated PowerShell
+        fs.writeFileSync(tempFile, newContent, 'utf8')
+        const q = (p: string) => `'${p.replace(/'/g, "''")}'`
+        const elevated = [
+          "$ErrorActionPreference = 'Stop'",
+          `if ((Test-Path -LiteralPath ${q(this.hostsPath)}) -and -not (Test-Path -LiteralPath ${q(backupPath)})) { Copy-Item -LiteralPath ${q(this.hostsPath)} -Destination ${q(backupPath)} }`,
+          `Copy-Item -LiteralPath ${q(tempFile)} -Destination ${q(this.hostsPath)} -Force`
+        ].join('; ')
+        const encoded = Buffer.from(elevated, 'utf16le').toString('base64')
+        await powershellService
+          .runPowerShell(`Start-Process powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile', '-EncodedCommand', '${encoded}'`, 120000)
+          .catch(() => undefined)
+        // Declining UAC is not an error for Start-Process, so check what is on disk
+        if (fs.readFileSync(this.hostsPath, 'utf8') !== newContent) {
+          return {
+            success: false,
+            message: 'Hosts-Datei wurde nicht gespeichert (Administratorrechte abgelehnt oder Schreibfehler).'
+          }
+        }
       }
 
       return {
         success: true,
-        message: 'Hosts-Datei wurde erfolgreich gespeichert (Backup unter hosts.bak angelegt).'
+        message: 'Hosts-Datei wurde erfolgreich gespeichert (Original unter hosts.bak gesichert).'
       }
     } catch (err: any) {
       console.error('Failed to save hosts file:', err)
@@ -289,6 +264,8 @@ export class AdvancedService {
         success: false,
         message: `Fehler beim Speichern der Hosts-Datei: ${err?.message || 'Unbekannt'}`
       }
+    } finally {
+      fs.promises.unlink(tempFile).catch(() => undefined)
     }
   }
 }

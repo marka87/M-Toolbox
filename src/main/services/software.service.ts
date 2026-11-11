@@ -1,4 +1,5 @@
 import { PowerShellService, psQuote, type PowerShellResult } from './powershell.service'
+import { isSafePsArg } from '../utils/ps-safe'
 import type {
   SoftwarePackage,
   InstalledPackage,
@@ -885,6 +886,13 @@ export class SoftwareService {
     successMsg: string,
     failMsg: string
   ): void {
+    // Ids also come from backup files, and the command is run by PowerShell
+    if (packageId !== undefined && !isSafePsArg(packageId)) {
+      onProgress({ type: 'exit', line: `${failMsg}: ungültige Paket-ID.`, packageId })
+      resolve({ success: false, error: 'Ungültige Paket-ID' })
+      return
+    }
+
     const emitClean = (type: 'stdout' | 'stderr', raw: string) => {
       const clean = raw.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '')
       const lines = clean.split(/[\r\n]+/)

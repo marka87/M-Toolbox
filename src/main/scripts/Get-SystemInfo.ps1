@@ -1,6 +1,15 @@
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
-$os = Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber, OSArchitecture, LastBootUpTime, TotalVisibleMemorySize, FreePhysicalMemory
+$osRaw = Get-CimInstance Win32_OperatingSystem
+# Dates as ISO text: ConvertTo-Json in PowerShell 5.1 writes "/Date(...)/", which JavaScript cannot parse
+$os = [PSCustomObject]@{
+    Caption = $osRaw.Caption
+    Version = $osRaw.Version
+    BuildNumber = $osRaw.BuildNumber
+    OSArchitecture = $osRaw.OSArchitecture
+    LastBootUpTime = $osRaw.LastBootUpTime.ToString('o')
+    InstallDate = $osRaw.InstallDate.ToString('o')
+}
 $act = Get-CimInstance SoftwareLicensingProduct -Filter "PartialProductKey IS NOT NULL" -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "*Windows*" } | Select-Object -First 1 Name, LicenseStatus, Description
 $cs = Get-CimInstance Win32_ComputerSystem | Select-Object Name, Domain, PartOfDomain
 $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1 Name, Manufacturer, NumberOfCores, NumberOfLogicalProcessors, MaxClockSpeed
@@ -30,24 +39,19 @@ $gpus = @(Get-CimInstance Win32_VideoController | ForEach-Object {
 $memChips = @(Get-CimInstance Win32_PhysicalMemory | Select-Object Capacity, Speed, DeviceLocator, SMBIOSMemoryType, MemoryType, ConfiguredClockSpeed)
 $bios = Get-CimInstance Win32_BIOS | Select-Object Manufacturer, SMBIOSBIOSVersion, ReleaseDate, SerialNumber
 
+# Get-Tpm and Confirm-SecureBootUEFI need admin rights and report "off" without them.
+# The TPM device (hardware id MSFT0101 = TPM 2.0, PNP0C31 = TPM 1.2) and the Secure Boot state key work for every user.
 $tpmPresent = $false
 $tpmEnabled = $false
 $tpmVersion = "N/A"
-try {
-    $tpmObj = Get-Tpm -ErrorAction SilentlyContinue
-    if ($tpmObj) {
-        $tpmPresent = [bool]$tpmObj.TpmPresent
-        $tpmEnabled = [bool]$tpmObj.TpmEnabled
-        $tpmVersion = if ($tpmObj.ManufacturerVersion) { [string]$tpmObj.ManufacturerVersion } else { "2.0" }
-    }
-} catch {}
-
-$sbEnabled = $false
-try {
-    $sbEnabled = [bool](Confirm-SecureBootUEFI -ErrorAction SilentlyContinue)
-} catch {
-    $sbEnabled = $false
+$tpmDev = Get-PnpDevice -Class SecurityDevices -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -match 'MSFT0101|PNP0C31' } | Select-Object -First 1
+if ($tpmDev) {
+    $tpmPresent = $true
+    $tpmEnabled = $tpmDev.Status -eq 'OK'
+    $tpmVersion = if ($tpmDev.InstanceId -match 'MSFT0101') { "2.0" } else { "1.2" }
 }
+
+$sbEnabled = (Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State" -ErrorAction SilentlyContinue).UEFISecureBootEnabled -eq 1
 
 $physDisks = @(Get-PhysicalDisk -ErrorAction SilentlyContinue | Select-Object FriendlyName, MediaType, HealthStatus, Size, BusType)
 $vols = @(Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter -ne $null } | Select-Object DriveLetter, FileSystemLabel, FileSystem, Size, SizeRemaining)

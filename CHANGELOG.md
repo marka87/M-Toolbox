@@ -2,6 +2,20 @@
 
 Alle wichtigen Änderungen an M-Toolbox werden hier dokumentiert. Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1.1.0/) und Semantic Versioning.
 
+## [2.8.2] - 2026-12-14
+
+### Sicherheit
+
+- Werte aus Backup-Dateien und winget-IDs werden vor PowerShell zusätzlich geprüft (zur Zitierung aus 2.8.1): unzulässige Explorer-Werte, Schriftnamen und Paket-IDs werden übersprungen statt ausgeführt.
+
+### Behoben
+
+- Hosts-Editor: Speichern übernimmt Änderungen in die bestehende Datei (Kommentare und Zeilen mit mehreren Hosts bleiben erhalten), `hosts.bak` wird nur einmal angelegt, Speichern klappt ohne Admin über einen erhöhten Schritt und wird auf der Platte geprüft.
+- Reinstall: Exit-Codes von `pnputil`/`netsh` werden geprüft, exportierte Treiber werden auf der Platte gezählt.
+- Tweaks lesen ihren Wert nach dem Schreiben zurück; Telemetrie „aus“ entfernt die Richtlinie statt Stufe 3 zu erzwingen.
+- Dashboard: TPM und Secure Boot ohne Adminrechte, ISO-Daten für Laufzeit/Installationsdatum, „unbekannt“ statt erfundener Werte.
+- Repair Center: nutzt den Exit-Code des erhöhten Prozesses; „Als Admin neu starten“ beendet die App nur, wenn der Start geklappt hat.
+
 ## [2.8.1] - 2026-11-03
 
 ### Sicherheit
