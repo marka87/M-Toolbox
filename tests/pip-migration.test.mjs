@@ -18,7 +18,7 @@ test(
     const scripts = path.join(temp, 'scripts')
     fs.cpSync('src/main/scripts', scripts, { recursive: true })
     // Never touch the real user's settings. The worker passes its own environment to each subprocess.
-    const ps = path.join(scripts, 'PipMigration.ps1')
+    const ps = path.join(scripts, 'StorageMigration.ps1')
     const script = fs.readFileSync(ps, 'utf8').replace("$scope = 'User'", "$scope = 'Process'")
     assert.ok(script.includes("$scope = 'Process'") && !script.includes("'User'"))
     fs.writeFileSync(ps, script)
@@ -49,10 +49,17 @@ test(
       })
     await call('scan', source)
     const row = await call('location', 0)
-    const plan = { source, folder: target, row: 0, files: row.files, size: row.size }
-    const run = (mode) => call('pip', { mode, plan })
+    const plan = {
+      variable: 'PIP_CACHE_DIR',
+      source,
+      folder: target,
+      row: 0,
+      files: row.files,
+      size: row.size
+    }
+    const run = (mode) => call('migrate', { mode, plan })
     assert.equal(row.files, 3)
-    await assert.rejects(call('pip', { mode: 'copy', plan: { ...plan, folder: source } }))
+    await assert.rejects(call('migrate', { mode: 'copy', plan: { ...plan, folder: source } }))
     fs.writeFileSync(path.join(target, 'exists'), 'unchanged')
     await assert.rejects(run('copy'))
     fs.unlinkSync(path.join(target, 'exists'))
@@ -71,7 +78,10 @@ test(
     await assert.rejects(run('verify'))
     fs.unlinkSync(extra)
     await run('verify')
-    await assert.rejects(call('pip', { mode: 'rollback', plan: { ...plan, folder: target + '-external' } }))
+    await assert.rejects(
+      call('migrate', { mode: 'rollback', plan: { ...plan, folder: target + '-external' } })
+    )
+    await run('review')
     fs.writeFileSync(copy + '.body', 'mismatch')
     await assert.rejects(run('release'))
     assert.ok(fs.existsSync(file))

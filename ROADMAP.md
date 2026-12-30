@@ -5,6 +5,7 @@
 - [x] Lokale Analyse, Tiefenanalyse, Verlaufsvergleich und manuelle Verlagerungsplanung ([Umfang](docs/storage.md))
 - [x] Verifizierte Quarantäne für npm-Protokolle zwischen lokalen NTFS-Laufwerken
 - [x] Automatische Verlagerung des pip-Standardcaches mit Rücksetzen der Pfadeinstellung
+- [x] Verlagerung von Gradle, Cargo, Rustup und npm mit getrennten Rücksetzpunkten
 - [ ] Verlagerung weiterer Anwendungen mit Rollback
 - [ ] Vollständige Scanergebnisse oberhalb der Speichergrenze und einheitliche Einzeldateivorschau für die bisherigen Kategorien
 

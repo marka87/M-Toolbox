@@ -9,9 +9,11 @@ import type {
   StorageRow,
   StorageQuery,
   QuarantineEntry,
-  PipPlan,
+  MigrationPlan,
+  MigrationKey,
   Destination
 } from '../../shared/storage'
+import { migrationApps } from '../../shared/storage'
 import { DatabaseService } from './database.service'
 
 const channel = IPC_CHANNELS.STORAGE
@@ -147,36 +149,48 @@ function intervalHours() {
   return Number(DatabaseService.getInstance().getActivity('storage', 'interval', 1)[0]?.details) || 0
 }
 let reviewed: string | undefined
-let pipPreview: { row: number; folder: string } | undefined
-function lastPipPlan(): PipPlan | undefined {
-  const data = DatabaseService.getInstance().getActivity('storage', 'pip', 1)[0]?.details
-  return data ? JSON.parse(data) : undefined
+let migrationPreview: { row: number; folder: string; variable: MigrationKey } | undefined
+// Retain the activity key used for pip in 2.9.2.
+function migrationLog(variable: MigrationKey) {
+  return variable === 'PIP_CACHE_DIR' ? 'pip' : 'migration-' + variable
 }
-function savePip(plan: PipPlan) {
+function lastMigration(variable: MigrationKey): MigrationPlan | undefined {
+  const data = DatabaseService.getInstance().getActivity('storage', migrationLog(variable), 1)[0]?.details
+  return data ? { ...JSON.parse(data), variable } : undefined
+}
+function saveMigration(plan: MigrationPlan) {
   DatabaseService.getInstance().logActivity(
     'storage',
-    'pip',
+    migrationLog(plan.variable),
     ['pending', 'releasing'].includes(plan.status) ? 'warning' : 'success',
     JSON.stringify(plan)
   )
 }
-async function migratePip(win: BrowserWindow, mode: string, row: number, de: boolean) {
-  let plan = lastPipPlan()
+async function migrate(win: BrowserWindow, variable: MigrationKey, mode: string, row: number, de: boolean) {
+  if (typeof variable !== 'string' || !Object.hasOwn(migrationApps, variable)) throw Error('Invalid variable')
+  let plan = lastMigration(variable)
+  const app = migrationApps[variable]
   let message: string, detail: string
   if (mode === 'review' && plan?.status === 'active') {
     reviewed = undefined
-    const paths = await request<string[]>('pip', { mode, plan })
-    reviewed = plan.signature
+    const paths = await request<string[]>('migrate', { mode, plan })
+    reviewed = variable + plan.signature
     return paths
   }
   if (mode === 'copy') {
-    if (!pipPreview || pipPreview.row !== row || (plan && plan.status !== 'rolledBack'))
+    if (
+      !migrationPreview ||
+      migrationPreview.variable !== variable ||
+      migrationPreview.row !== row ||
+      (plan && plan.status !== 'rolledBack')
+    )
       throw Error('changed')
     const source = await request<StorageRow>('location', row)
     plan = {
+      variable,
       row,
       source: source.path,
-      folder: pipPreview.folder,
+      folder: migrationPreview.folder,
       files: source.files,
       size: source.size,
       status: 'pending',
@@ -185,32 +199,36 @@ async function migratePip(win: BrowserWindow, mode: string, row: number, de: boo
       reclaim: 0
     }
     message = de
-      ? 'pip-Cache kopieren und PIP_CACHE_DIR für dein Benutzerkonto setzen?'
-      : 'Copy pip cache and set PIP_CACHE_DIR for your user account?'
+      ? app + ' kopieren und ' + variable + ' für dein Benutzerkonto setzen?'
+      : 'Copy ' + app + ' and set ' + variable + ' for your user account?'
     detail = de
-      ? 'Die Originale bleiben erhalten. Neue Terminals nutzen den Zielordner. Über „Zurücksetzen“ lässt sich die Variable entfernen.'
-      : 'Originals are retained. New terminals use the destination. Roll back to remove the variable.'
+      ? 'Nur ein privates Ziel verwenden. Einstellungen, Zugangsdaten und Programme können enthalten sein. Originale und PATH bleiben erhalten. Neue Terminals und IDEs öffnen.'
+      : 'Use a private destination. Settings, credentials and executable files may be included. Originals and PATH are retained. Restart terminals and IDEs.'
+    if (variable === 'CARGO_HOME')
+      detail += de
+        ? ' Cargo nutzt künftig den neuen bin-Ordner für Installationen. Den alten bin-Ordner behalten und PATH prüfen.'
+        : 'Cargo will install into the new bin folder. Keep the old bin folder and check PATH.'
   } else if (mode === 'rollback' && plan && plan.status !== 'rolledBack') {
-    message = de ? 'PIP_CACHE_DIR entfernen?' : 'Remove PIP_CACHE_DIR?'
+    message = de ? variable + ' entfernen?' : 'Remove ' + variable + '?'
     detail = de
-      ? 'pip verwendet wieder die bisherige Konfiguration. Beide Ordner bleiben erhalten. Freigegebene Downloads können erneut nötig sein.'
-      : 'pip returns to the previous configuration. Both directories remain. Removed downloads may need to be fetched again.'
+      ? 'Beide Ordner bleiben erhalten. Änderungen am Ziel werden nicht zurückkopiert. Downloads können erneut nötig sein.'
+      : 'Both folders are retained. Changes at the destination are not copied back. Downloads may be needed again.'
   } else if (
     mode === 'release' &&
     plan?.status === 'active' &&
     plan.eligible > 0 &&
-    reviewed === plan.signature
+    reviewed === variable + plan.signature
   ) {
     message = de
-      ? 'Verifizierte HTTP-Cachedateien am alten Speicherort endgültig löschen?'
-      : 'Permanently remove verified HTTP cache files at the old location?'
+      ? app + ' · Verifizierte Downloads am alten Speicherort endgültig löschen?'
+      : app + ' · Permanently remove verified downloads at the old location?'
     detail =
       (de
-        ? 'Nur http-v2 im Quellordner. Kein Papierkorb. Ein Rollback stellt die Pfadeinstellung wieder her.'
-        : 'Source http-v2 only. No Recycle Bin. Rollback restores the path setting.') +
+        ? 'Nur die angezeigten Quelldateien. Kein Papierkorb. Ein Rollback stellt die Pfadeinstellung wieder her.'
+        : 'Only the listed source files. No Recycle Bin. Rollback restores the path setting.') +
       '\n' +
       plan.eligible +
-      ' × http-v2 · ≤ ' +
+      ' · ≤ ' +
       plan.reclaim +
       ' B'
   } else throw Error('changed')
@@ -237,19 +255,22 @@ async function migratePip(win: BrowserWindow, mode: string, row: number, de: boo
     cancelId: 0
   })
   if (answer.response !== 1) return
-  pipPreview = undefined
+  migrationPreview = undefined
   reviewed = undefined
   if (mode === 'copy') {
-    const verified = await request<Pick<PipPlan, 'signature' | 'eligible' | 'reclaim'>>('pip', { mode, plan })
+    const verified = await request<Pick<MigrationPlan, 'signature' | 'eligible' | 'reclaim'>>('migrate', {
+      mode,
+      plan
+    })
     plan = { ...plan, ...verified }
     // Keep rollback available if the app stops between setting the variable and logging success.
-    savePip(plan)
-    await request('pip', { mode: 'verify', plan })
-    savePip({ ...plan, status: 'active' })
+    saveMigration(plan)
+    await request('migrate', { mode: 'verify', plan })
+    saveMigration({ ...plan, status: 'active' })
   } else {
-    if (mode === 'release') savePip({ ...plan, status: 'releasing' })
-    await request('pip', { mode, plan })
-    savePip({ ...plan, status: mode === 'rollback' ? 'rolledBack' : 'released' })
+    if (mode === 'release') saveMigration({ ...plan, status: 'releasing' })
+    await request('migrate', { mode, plan })
+    saveMigration({ ...plan, status: mode === 'rollback' ? 'rolledBack' : 'released' })
   }
 }
 let owner = -1
@@ -267,7 +288,8 @@ export function registerStorage(win: BrowserWindow) {
   ipcMain.handle(channel.REQUEST, async (e, op: string, arg: unknown, de: boolean) => {
     if (e.sender.id !== owner || e.senderFrame !== e.sender.mainFrame) throw Error('Forbidden')
     if (op === 'state') return state
-    if (op === 'pipPlan') return lastPipPlan()
+    if (op === 'migrations')
+      return (Object.keys(migrationApps) as MigrationKey[]).map(lastMigration).filter(Boolean)
     if (op === 'cancel') {
       worker?.postMessage({ action: 'cancel' })
       return
@@ -313,10 +335,10 @@ export function registerStorage(win: BrowserWindow) {
     }
     locked = true
     try {
-      if (op === 'pip') {
-        const { mode, row } = arg as { mode: string; row: number }
+      if (op === 'migrate') {
+        const { variable, mode, row } = arg as { variable: MigrationKey; mode: string; row: number }
         if (!Number.isInteger(row) || typeof de !== 'boolean') throw Error('Invalid request')
-        return await migratePip(win, mode, row, de)
+        return await migrate(win, variable, mode, row, de)
       } else if (op === 'duplicates') {
         const answer = await dialog.showMessageBox(win, {
           type: 'question',
@@ -333,11 +355,11 @@ export function registerStorage(win: BrowserWindow) {
         if (answer.response === 1) return await request('duplicates', null)
       } else if (op === 'destination' && Number.isInteger(arg)) {
         const choice = await dialog.showOpenDialog(win, { properties: ['openDirectory'] })
-        pipPreview = undefined
+        migrationPreview = undefined
         if (!choice.canceled) {
           const check = await request<Destination>('destination', { id: arg, folder: choice.filePaths[0] })
-          if (check.pip && !check.occupied && !check.running.length)
-            pipPreview = { row: Number(arg), folder: check.folder }
+          if (check.migration && !check.occupied && !check.running.length)
+            migrationPreview = { variable: check.migration, row: Number(arg), folder: check.folder }
           return check
         }
       } else if (op === 'location') {
@@ -356,7 +378,7 @@ export function registerStorage(win: BrowserWindow) {
         }
         if (!/^[a-z]:\\/i.test(root) || path.normalize(root) !== root || /[:\r\n\t]/.test(root.slice(2)))
           throw Error('Invalid path')
-        pipPreview = undefined
+        migrationPreview = undefined
         await request('scan', root)
       } else if (op === 'recover') {
         const { id, restore } = arg as { id: string; restore: boolean }

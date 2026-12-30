@@ -2,6 +2,10 @@
 
 Übergabe für den nächsten Agenten (Codex). Verbindliche Regeln stehen in [CLAUDE.md](CLAUDE.md) und [AGENT_GUIDE.md](AGENT_GUIDE.md) (Abschnitt 2 „Tabus“). Diese Datei fasst den Stand zusammen und nennt, was offen ist.
 
+## Update 2.9.3 · 2026-12-30
+
+Verlagerung und Rücksetzen für die Standardpfade von Gradle, Cargo, Rustup, npm und pip. Schutzregeln und Einschränkungen stehen in [docs/storage.md](docs/storage.md).
+
 ## Update 2.9.2 · 2026-12-30
 
 Automatische Verlagerung für den pip-Standardcache mit Rücksetzen der Benutzerumgebung. Die übrigen Anwendungen bleiben in der manuellen Zielprüfung. Details in [docs/storage.md](docs/storage.md).

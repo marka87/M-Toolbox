@@ -2,6 +2,17 @@
 
 Alle wichtigen Änderungen an M-Toolbox werden hier dokumentiert. Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1.1.0/) und Semantic Versioning.
 
+## [2.9.3] - 2026-12-30
+
+### Hinzugefügt
+
+- Automatische Verlagerung der Standardordner von Gradle, Cargo, Rustup und npm mit privatem NTFS-Ziel, SHA-256-Vergleich und getrenntem Rücksetzen der Benutzerpfade.
+- Optionale Freigabe verifizierter Downloads nach Dateivorschau und erneuter Bestätigung. Installierte Programme, Toolchains, Einstellungen und Zugangsdaten bleiben am Ausgangsort erhalten.
+
+### Behoben
+
+- Die logische Ordnergröße zählt nur Dateiinhalte. NTFS-Verzeichniseinträge konnten die Summe erhöhen und den Größenvergleich beim Kopieren verhindern.
+
 ## [2.9.2] - 2026-12-30
 
 ### Hinzugefügt

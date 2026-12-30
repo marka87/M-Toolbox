@@ -19,7 +19,7 @@ const rules = [
     'Development\\AndroidSDK'
   ],
   ['%USERPROFILE%\\.android\\avd', 'Android Emulator', 'disk', 'Device Manager'],
-  ['%LOCALAPPDATA%\\npm-cache', 'npm', 'cache', 'npm config set cache', 'DevCache\\npm'],
+  ['%LOCALAPPDATA%\\npm-cache', 'npm', 'cache', 'NPM_CONFIG_CACHE', 'DevCache\\npm'],
   ['%LOCALAPPDATA%\\npm-cache\\_logs', 'npm', 'logs'],
   ['%LOCALAPPDATA%\\pnpm\\store', 'pnpm', 'app', 'pnpm store prune'],
   ['%LOCALAPPDATA%\\Yarn\\Cache', 'Yarn', 'cache', 'yarn cache clean'],

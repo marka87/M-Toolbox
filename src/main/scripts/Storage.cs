@@ -80,7 +80,7 @@ public static partial class Storage {
                 }
                 int id=sequence++;
                 Console.WriteLine("{0}\t{1}\t{2}\t{3}\t{4}\t{5}\t{6}\t{7}",parent,dir?1:0,
-                    ((long)i.sizeHigh<<32)|i.sizeLow,bytes,i.Modified,status,name,
+                    dir ? 0L : ((long)i.sizeHigh<<32)|i.sizeLow,bytes,i.Modified,status,name,
                     name.EndsWith(".log",StringComparison.OrdinalIgnoreCase)?i.Id:"");
                 if(!dir) return;
                 var prefix=p.TrimEnd('\\')+"\\";

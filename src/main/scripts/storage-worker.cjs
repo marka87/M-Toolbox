@@ -1,4 +1,5 @@
 const { parentPort } = require('node:worker_threads')
+const { createHash } = require('node:crypto')
 const { spawn } = require('node:child_process')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -345,9 +346,12 @@ async function destination({ id, folder }) {
     (line) => result.push(line)
   )
   const [free, count, ...processes] = result
+  if (r.tool === 'NPM_CONFIG_CACHE') {
+    await run(migrationScript, { MT_VARIABLE: r.tool, MT_MODE: 'check' }, () => processes.push('npm'))
+  }
   const apps = {
     Gradle: ['java', 'gradle'],
-    npm: ['node', 'npm'],
+    npm: ['npm', 'npx'],
     pip: ['python', 'pip'],
     Cargo: ['cargo', 'rustc'],
     Rustup: ['rustup', 'rustc', 'cargo'],
@@ -356,22 +360,39 @@ async function destination({ id, folder }) {
     'Hugging Face': ['python'],
     'LM Studio': ['lm studio']
   }
+  const overlaps = Object.keys(sources).some((k) => {
+    if (!process.env[k]) return false
+    const base = normalize(process.env[k])
+    const selected = normalize(folder)
+    return selected === base || selected.startsWith(base + '\\') || base.startsWith(selected + '\\')
+  })
+  const migration =
+    !limited &&
+    !overlaps &&
+    r.files > 0 &&
+    Object.hasOwn(sources, r.tool) &&
+    normalize(r.path) === normalize(sources[r.tool]) &&
+    allowedTarget(folder)
+      ? r.tool
+      : undefined
   return {
-    folder,
-    pip:
-      !limited &&
-      r.files > 0 &&
-      r.tool === 'PIP_CACHE_DIR' &&
-      normalize(r.path) === normalize(pipSource) &&
-      allowedTarget(folder),
+    folder: migration && migration !== 'PIP_CACHE_DIR' ? path.join(folder, r.app) : folder,
+    migration,
     free: Number(free),
     occupied: Number(count) !== 0,
     running: processes.filter((p) => apps[r.app]?.includes(p.toLowerCase()))
   }
 }
-const pipSource = path.join(process.env.LOCALAPPDATA || '', 'pip', 'Cache')
-const pipCode = native + '\n' + fs.readFileSync(path.join(__dirname, 'PipCache.cs'), 'utf8')
-const pipScript = fs.readFileSync(path.join(__dirname, 'PipMigration.ps1'), 'utf8')
+// Only the built-in default locations can be migration sources. Environment overrides stay read-only.
+const sources = {
+  PIP_CACHE_DIR: path.join(process.env.LOCALAPPDATA || '', 'pip', 'Cache'),
+  NPM_CONFIG_CACHE: path.join(process.env.LOCALAPPDATA || '', 'npm-cache'),
+  GRADLE_USER_HOME: path.join(process.env.USERPROFILE || '', '.gradle'),
+  CARGO_HOME: path.join(process.env.USERPROFILE || '', '.cargo'),
+  RUSTUP_HOME: path.join(process.env.USERPROFILE || '', '.rustup')
+}
+const migrationCode = native + '\n' + fs.readFileSync(path.join(__dirname, 'StorageMigration.cs'), 'utf8')
+const migrationScript = fs.readFileSync(path.join(__dirname, 'StorageMigration.ps1'), 'utf8')
 function allowedTarget(folder) {
   if (
     typeof folder !== 'string' ||
@@ -384,7 +405,8 @@ function allowedTarget(folder) {
     return false
   const key = normalize(folder)
   const blocked = [
-    pipSource,
+    ...Object.values(sources),
+
     process.env.SystemRoot,
     process.env.ProgramFiles,
     process.env['ProgramFiles(x86)'],
@@ -396,10 +418,18 @@ function allowedTarget(folder) {
       (normalize(p) === key || key.startsWith(normalize(p) + '\\') || normalize(p).startsWith(key + '\\'))
   )
 }
-async function pip({ mode, plan }) {
+let approved
+async function migrate({ mode, plan }) {
+  const variable = plan.variable
+  if (!Object.hasOwn(sources, variable)) throw Error('changed')
+  const source = sources[variable]
+  const selection = approved
+  approved = undefined
+  if (mode === 'release' && (selection?.variable !== variable || selection.signature !== plan.signature))
+    throw Error('changed')
   if (
     !['copy', 'verify', 'review', 'release', 'rollback'].includes(mode) ||
-    normalize(plan.source) !== normalize(pipSource) ||
+    normalize(plan.source) !== normalize(source) ||
     !allowedTarget(plan.folder)
   )
     throw Error('changed')
@@ -409,14 +439,18 @@ async function pip({ mode, plan }) {
       !ready ||
       limited ||
       !row?.dir ||
-      row.tool !== 'PIP_CACHE_DIR' ||
+      row.tool !== variable ||
       row.path !== plan.source ||
       !row.files ||
       row.files !== plan.files ||
       row.size !== plan.size
     )
       throw Error('changed')
-    const check = await destination({ id: plan.row, folder: plan.folder })
+    const check = await destination({
+      id: plan.row,
+      folder: variable === 'PIP_CACHE_DIR' ? plan.folder : path.dirname(plan.folder)
+    })
+    if (check.migration !== variable || check.folder !== plan.folder) throw Error('changed')
     if (check.occupied || check.free < row.size) throw Error('files')
     if (check.running.length) throw Error('active')
   }
@@ -428,10 +462,12 @@ async function pip({ mode, plan }) {
     switched = false
   send({ migration: mode, progress: 0 })
   await run(
-    compile + pipScript,
+    compile + migrationScript,
     {
-      MT_CODE: pipCode,
-      MT_SOURCE: pipSource,
+      MT_CODE: migrationCode,
+      MT_VARIABLE: variable,
+      MT_APPROVED: mode === 'release' ? selection.hash : '',
+      MT_SOURCE: source,
       MT_TARGET: plan.folder,
       MT_MODE: mode,
       MT_HASH: plan.signature || '',
@@ -451,12 +487,17 @@ async function pip({ mode, plan }) {
   if (mode !== 'rollback' && !result) throw Error('files')
   if (mode === 'verify' || mode === 'rollback') {
     if (!switched) throw Error('setting')
-    if (mode === 'verify') process.env.PIP_CACHE_DIR = plan.folder
-    else delete process.env.PIP_CACHE_DIR
+    if (mode === 'verify') process.env[variable] = plan.folder
+    else delete process.env[variable]
     rules = catalog()
   }
   if (mode === 'review') {
     if (paths.length !== plan.eligible || result.eligible !== plan.eligible) throw Error('changed')
+    approved = {
+      variable,
+      signature: plan.signature,
+      hash: createHash('sha256').update(paths.join('\n')).digest('base64')
+    }
     return paths
   }
   if (mode !== 'copy') ready = false
@@ -591,8 +632,8 @@ parentPort.on('message', async ({ id, action, data }) => {
       case 'destination':
         result = await destination(data)
         break
-      case 'pip':
-        result = await pip(data)
+      case 'migrate':
+        result = await migrate(data)
         break
       case 'preview':
         result = preview(data)

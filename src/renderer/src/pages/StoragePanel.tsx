@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { ChevronRight, Folder, File, ArrowUp, RefreshCw } from 'lucide-react'
 import type {
   Destination,
-  PipPlan,
+  MigrationPlan,
+  MigrationKey,
   QuarantineEntry,
   StorageQuery,
   StoragePage,
@@ -11,7 +12,7 @@ import type {
   StorageTab,
   StorageAPI
 } from '@shared/storage'
-import { growth } from '@shared/storage'
+import { growth, migrationApps } from '@shared/storage'
 import { formatBytes as fmt } from '../hooks/useCleanup'
 import { useTranslation } from '../i18n/LanguageContext'
 
@@ -236,8 +237,8 @@ export function StoragePanel({ tab }: { tab: StorageTab }) {
   const [state, setState] = useState<StorageState>({})
   const [q, setQ] = useState(defaults)
   const [page, setPage] = useState<StoragePage>()
-  const [review, setReview] = useState<string[]>()
-  const [plan, setPlan] = useState<PipPlan>()
+  const [review, setReview] = useState<{ variable: MigrationKey; paths: string[] }>()
+  const [plans, setPlans] = useState<MigrationPlan[]>([])
   const [target, setTarget] = useState<Destination>()
   const [row, setRow] = useState<StorageRow>()
   const [ids, setIds] = useState<number[]>([])
@@ -249,21 +250,23 @@ export function StoragePanel({ tab }: { tab: StorageTab }) {
   const busy = state.progress !== undefined || hashing
   const view = tab === 'deep' || tab === 'move' ? tab : q.view
   const fail = (e: unknown) => setError(String(e).includes('cancelled') ? t.cancelled : String(e))
-  const refreshPlan = () => api.pipPlan().then(setPlan).catch(fail)
+  const refreshPlan = () => api.migrations().then(setPlans).catch(fail)
   useEffect(() => {
     if (tab === 'move') void refreshPlan()
   }, [tab, state.migration])
-  const migrate = (mode: 'copy' | 'review' | 'release' | 'rollback') => {
+  const migrate = (variable: MigrationKey, mode: 'copy' | 'review' | 'release' | 'rollback') => {
     setReview(undefined)
     setError('')
     api
-      .pip(mode, row?.id ?? -1, language === 'de')
-      .then(setReview)
+      .migrate(variable, mode, row?.id ?? -1, language === 'de')
+      .then((paths) => {
+        if (paths) setReview({ variable, paths })
+      })
       .catch((e) => {
         const code = String(e).split(': ').at(-1)
         if (code === 'active') setError(t.running)
-        else if (code === 'files') setError(t.pipFiles)
-        else if (code === 'changed' || code === 'setting') setError(t.pipChanged)
+        else if (code === 'files') setError(t.migrationFiles)
+        else if (code === 'changed' || code === 'setting') setError(t.migrationChanged)
         else fail(e)
       })
       .finally(refreshPlan)
@@ -335,7 +338,7 @@ export function StoragePanel({ tab }: { tab: StorageTab }) {
         {busy ? (
           <>
             <progress className="accent-fluent-accent" />
-            {state.migration ? t.pipProgress : hashing ? t.duplicates : t.scanning} ·{' '}
+            {state.migration ? t.migrationProgress : hashing ? t.duplicates : t.scanning} ·{' '}
             {state.progress ?? state.hashing ?? 0}{' '}
             <button className={button} onClick={() => api.cancel().catch(fail)}>
               {t.stop}
@@ -372,48 +375,58 @@ export function StoragePanel({ tab }: { tab: StorageTab }) {
           )}
         </p>
       )}
-      {tab === 'move' && !busy && plan && (
-        <section className="space-y-2 bg-fluent-card border border-fluent-border p-3 rounded-xl">
-          <b>
-            pip ·{' '}
-            {plan.status === 'rolledBack'
-              ? t.pipReset
-              : plan.status === 'active'
-                ? t.pipActive
-                : plan.status === 'released'
-                  ? t.pipReleased
-                  : t.pipPending}
-          </b>
-          <p className="break-all select-text">
-            {plan.source} → {plan.folder} · {plan.files} {t.files} · {fmt(plan.size)}
-          </p>
-          <p>{t.pipRestart}</p>
-          {plan.status !== 'rolledBack' && (
-            <button className={button} onClick={() => migrate('rollback')}>
-              {t.pipUndo}
-            </button>
-          )}
-          {plan.status === 'active' && plan.eligible > 0 && (
-            <button className={button + ' ml-2'} onClick={() => migrate('review')}>
-              {t.preview} · {plan.eligible} {t.files} · ≤ {fmt(plan.reclaim)}
-            </button>
-          )}
-          {plan.status === 'active' && review?.length === plan.eligible && review && (
-            <>
-              <textarea
-                aria-label={t.preview}
-                readOnly
-                className="block w-full bg-fluent-bg p-2"
-                rows={6}
-                value={review.map((key) => plan.source + '\\' + key).join('\n')}
-              />
-              <button className={button} onClick={() => migrate('release')}>
-                {t.pipRelease}
+      {tab === 'move' &&
+        !busy &&
+        plans.map((plan) => (
+          <details
+            key={plan.variable}
+            className="space-y-2 bg-fluent-card border border-fluent-border p-3 rounded-xl"
+            open={plans.length === 1 || review?.variable === plan.variable}
+          >
+            <summary className="font-semibold cursor-pointer">
+              {migrationApps[plan.variable]} · {plan.variable} ·{' '}
+              {plan.status === 'rolledBack'
+                ? t.migrationReset
+                : plan.status === 'active'
+                  ? t.migrationActive
+                  : plan.status === 'released'
+                    ? t.migrationReleased
+                    : t.migrationPending}
+            </summary>
+            <p className="break-all select-text">
+              {plan.source} → {plan.folder} · {plan.files} {t.files} · {fmt(plan.size)}
+            </p>
+            <p>
+              {t.migrationRestart} {plan.variable === 'CARGO_HOME' && t.cargoPath}
+            </p>
+            {plan.status !== 'rolledBack' && (
+              <button className={button} onClick={() => migrate(plan.variable, 'rollback')}>
+                {t.migrationUndo}
               </button>
-            </>
-          )}
-        </section>
-      )}
+            )}
+            {plan.status === 'active' && plan.eligible > 0 && (
+              <button className={button + ' ml-2'} onClick={() => migrate(plan.variable, 'review')}>
+                {t.preview} · {plan.eligible} {t.files} · ≤ {fmt(plan.reclaim)}
+              </button>
+            )}
+            {plan.status === 'active' &&
+              review?.variable === plan.variable &&
+              review.paths.length === plan.eligible && (
+                <>
+                  <textarea
+                    aria-label={t.preview}
+                    readOnly
+                    className="block w-full bg-fluent-bg p-2"
+                    rows={6}
+                    value={review.paths.map((key) => plan.source + '\\' + key).join('\n')}
+                  />
+                  <button className={button} onClick={() => migrate(plan.variable, 'release')}>
+                    {t.migrationRelease}
+                  </button>
+                </>
+              )}
+          </details>
+        ))}
       {tab === 'history' ? (
         <History key={s?.time || log?.time} />
       ) : !s ? (
@@ -426,7 +439,7 @@ export function StoragePanel({ tab }: { tab: StorageTab }) {
           </p>
           {tab === 'move' && (
             <p className="text-fluent-muted">
-              {t.pipIntro} {t.guide} · {t.steps}
+              {t.migrationIntro} {t.guide} · {t.steps}
             </p>
           )}
           <div className="flex flex-wrap items-center gap-2">
@@ -554,15 +567,16 @@ export function StoragePanel({ tab }: { tab: StorageTab }) {
                       {target.occupied && <p className="text-amber-500">{t.destination}</p>}
                       {target.free < row.size && <p className="text-amber-500">{t.insufficient}</p>}
                       <p>{target.running.length ? t.running + ' ' + target.running.join(', ') : t.verify}</p>
-                      {target.pip && (!plan || plan.status === 'rolledBack') && (
-                        <button
-                          className={primary}
-                          disabled={target.occupied || target.free < row.size || !!target.running.length}
-                          onClick={() => migrate('copy')}
-                        >
-                          {t.pipCopy}
-                        </button>
-                      )}
+                      {target.migration &&
+                        !plans.some((p) => p.variable === target.migration && p.status !== 'rolledBack') && (
+                          <button
+                            className={primary}
+                            disabled={target.occupied || target.free < row.size || !!target.running.length}
+                            onClick={() => target.migration && migrate(target.migration, 'copy')}
+                          >
+                            {t.migrationCopy} · {target.migration}
+                          </button>
+                        )}
                     </div>
                   )}
                 </div>

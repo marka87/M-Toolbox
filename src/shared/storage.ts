@@ -74,7 +74,16 @@ export interface StoragePage {
   up: number
   bytes: number
 }
-export interface PipPlan {
+export const migrationApps = {
+  PIP_CACHE_DIR: 'pip',
+  GRADLE_USER_HOME: 'Gradle',
+  CARGO_HOME: 'Cargo',
+  RUSTUP_HOME: 'Rustup',
+  NPM_CONFIG_CACHE: 'npm'
+} as const
+export type MigrationKey = keyof typeof migrationApps
+export interface MigrationPlan {
+  variable: MigrationKey
   row: number
   source: string
   folder: string
@@ -109,11 +118,12 @@ export interface Destination {
   free: number
   occupied: boolean
   running: string[]
-  pip?: boolean
+  migration?: MigrationKey
 }
 export interface StorageAPI {
-  pipPlan: () => Promise<PipPlan | undefined>
-  pip: (
+  migrations: () => Promise<MigrationPlan[]>
+  migrate: (
+    variable: MigrationKey,
     mode: 'copy' | 'review' | 'release' | 'rollback',
     row: number,
     de: boolean

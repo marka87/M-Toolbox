@@ -6,19 +6,29 @@ Im Cleanup Center unter **Speicheranalyse** einen lokalen Ordner oder ein festes
 
 **Tiefenanalyse** zeigt Regeltreffer und Wechsel der Zuordnung. Die lokale Tabelle in `storage-rules.cjs` (Version 1) enthält unter anderem Gradle, Android, Maven, npm, pnpm, Yarn, Electron, pip, Cargo, Rustup, NuGet, IDEs, Docker, WSL, Claude, Codex, ChatGPT, Ollama, LM Studio, Hugging Face und Windows-Systempfade. Die Einstufung ist ein Hinweis. Ein fehlender Registrierungseintrag belegt keine Deinstallation. Ein Deinstallationsprotokoll in einem App-Verzeichnis ohne erkennbare Zuordnung kann auf Reste hinweisen. Einstellungen, portable Programme und gemeinsam genutzte Komponenten können weiterhin benötigt werden.
 
-**Speicher verlagern** nennt erkannte Standardpfade, einzelne Umgebungsvariablen und Zielvorschläge. Einen leeren Zielordner wählen und Platz sowie Prozesshinweise prüfen. Der Vergleich nutzt die logische Größe. Bei übersprungenen Dateien ist sie unvollständig. Für den pip-Standardcache ist eine automatische Umstellung möglich. Alle übrigen Anwendungen werden manuell verlagert. Für eine manuelle Migration den bisherigen Wert sichern, die Anwendung schließen, kopieren, Inhalte vergleichen und den Pfad über die jeweilige Anwendung ändern. Beim Test das Original behalten. Bei Fehlern den alten Wert wiederherstellen und die Anwendung neu starten. Ein laufender Prozess kann unerkannt bleiben.
+**Speicher verlagern** nennt erkannte Standardpfade, einzelne Umgebungsvariablen und Zielvorschläge. Einen leeren Zielordner wählen und Platz sowie Prozesshinweise prüfen. Der Vergleich nutzt die logische Größe. Bei übersprungenen Dateien ist sie unvollständig. Automatisch umstellbar sind die Standardordner von Gradle, Cargo, Rustup, npm und pip. Alle übrigen Anwendungen werden manuell verlagert. Für eine manuelle Migration den bisherigen Wert sichern, die Anwendung schließen, kopieren, Inhalte vergleichen und den Pfad über die jeweilige Anwendung ändern. Beim Test das Original behalten. Bei Fehlern den alten Wert wiederherstellen und die Anwendung neu starten. Ein laufender Prozess kann unerkannt bleiben.
 
 **Speicherverlauf** speichert pro Scan Wurzel, Zeit, Kapazität, freien Platz, Summen und bis zu 100 große Verzeichnisse und Anwendungsgruppen in der lokalen SQLite-Datenbank. Verglichen werden gemeinsame Einträge gleicher Wurzeln. Die App-Namen sind Schätzungen aus Pfaden und Inventar. Optional misst die laufende App alle 1, 6 oder 24 Stunden ausschließlich die Kapazität zuvor gescannter Laufwerke. Standardmäßig aus. Je Ereignisart bleiben 90 Einträge.
 
-## pip-Cache automatisch verlagern
+## Automatische Verlagerung
 
-1. Im Cleanup Center unter **Speicher verlagern** den Ordner `%LOCALAPPDATA%\pip\Cache` oder sein übergeordnetes Verzeichnis scannen. Python und pip schließen.
-2. Die pip-Zeile auswählen und ein leeres, privates Verzeichnis auf einem lokalen NTFS-Laufwerk prüfen. Quelle, Ziel und Größe kontrollieren. Die Aktion **pip-Cache kopieren und umstellen** bestätigen.
-3. Der Worker kopiert ohne Überschreiben und vergleicht Dateiliste, Größe und SHA-256. Bei Erfolg setzt er die bislang unbelegte Benutzervariable `PIP_CACHE_DIR`. Eine bestehende abweichende Einstellung wird nicht ersetzt. Neue Terminals und IDEs öffnen und mit `python -m pip cache dir` prüfen. Virtuelle Umgebungen oder Kommandozeilenoptionen können andere Pfade verwenden.
-4. Zum Freigeben des alten Platzes die Dateiliste im selben Bereich prüfen und separat bestätigen. Nur erkannte HTTP-Metadaten unter `http-v2` und zugehörige Nutzdaten kommen infrage. Änderungen am geprüften Bestand können die Freigabe blockieren. Wheels und andere Dateien bleiben erhalten.
-5. **PIP_CACHE_DIR zurücksetzen** entfernt die von der App gesetzte Variable, solange sie noch auf das gleiche Ziel verweist. Beide Verzeichnisse bleiben erhalten. Bereits entfernte HTTP-Daten müssen gegebenenfalls neu heruntergeladen werden.
+| Werkzeug | Standardordner | Benutzervariable | Optional freigebbar |
+|---|---|---|---|
+| Gradle | `%USERPROFILE%\.gradle` | `GRADLE_USER_HOME` | Artefakte in `modules-2\files-2.1` mit passender Prüfsumme im Pfad |
+| Cargo | `%USERPROFILE%\.cargo` | `CARGO_HOME` | crates.io-Archive mit passender Prüfsumme im lokalen Index |
+| Rustup | `%USERPROFILE%\.rustup` | `RUSTUP_HOME` | Verifizierte Dateien unter `downloads`. Installierte Toolchains bleiben erhalten. |
+| npm | `%LOCALAPPDATA%\npm-cache` | `NPM_CONFIG_CACHE` | Inhaltsdateien mit passender SHA-512-Prüfsumme im npm-Cache |
+| pip | `%LOCALAPPDATA%\pip\Cache` | `PIP_CACHE_DIR` | Erkannte HTTP-Metadaten unter `http-v2` und zugehörige Nutzdaten |
 
-Bei einem Abbruch können Teilkopien im Ziel verbleiben. Nach unterbrochener Freigabe beide Pfade prüfen. Die letzte Umstellung bleibt über SQLite auch nach einem Neustart erreichbar. Bei gesperrten Dateien, Links, nicht unterstützten Pfaden oder fremden Einträgen auf der obersten Cache-Ebene kann die Migration abgelehnt werden.
+1. Werkzeug, zugehörige IDEs und Hintergrundprozesse schließen. In **Speicher verlagern** den Standardordner oder dessen übergeordnetes Verzeichnis scannen.
+2. Zeile wählen und einen leeren, privaten Ordner auf einem lokalen NTFS-Laufwerk prüfen. Für Gradle, Cargo, Rustup und npm entsteht darin ein privater Unterordner mit dem Werkzeugnamen. pip nutzt den gewählten Ordner direkt. Quelle, Ziel und Größe vor dem Bestätigen prüfen. Ein Benutzerverzeichnis kann Programme, Einstellungen und Zugangsdaten enthalten.
+3. Der Worker kopiert ohne Überschreiben und vergleicht Datei- und Ordnerlisten, Größen und SHA-256. Hardlinks werden als unabhängige Dateien kopiert. Das Ziel kann mehr Platz benötigen. Erst nach der Prüfung setzt die App die bislang unbelegte Benutzervariable. Neue Terminals und IDEs öffnen und die Einstellung prüfen, beispielsweise mit `npm config get cache`, `rustup show home` oder `python -m pip cache dir`. Projektspezifische Einstellungen können Vorrang haben.
+4. Zum Freigeben in der jeweiligen Werkzeugzeile die Dateiliste prüfen und separat bestätigen. Das Programm gleicht den Bestand erneut ab. Änderungen können die Freigabe blockieren. Nur die in der Tabelle bezeichneten Downloads sind vorgesehen. Hardlinks, Programme, Konfigurationen und Zugangsdaten werden nicht zur Löschung angeboten. Je nach Bestand entsteht zunächst kein Platzgewinn.
+5. **Benutzerpfad zurücksetzen** entfernt die von der App gesetzte Variable, solange sie noch auf das gleiche Ziel verweist. Beide Verzeichnisse bleiben erhalten. Spätere Änderungen werden nicht zurückkopiert. Bereits entfernte Downloads müssen gegebenenfalls neu geladen werden.
+
+**Cargo** installiert neue Programme künftig im neuen `bin`-Ordner. Die App ändert den Windows-`PATH` nicht. Den alten `bin`-Ordner für bestehende Aufrufe behalten und bei Bedarf die Suchreihenfolge anpassen.
+
+Bei einem Abbruch können Teilkopien verbleiben. Nach unterbrochener Freigabe beide Pfade prüfen. Der jeweils letzte Vorgang bleibt pro Werkzeug über SQLite auch nach einem Neustart erreichbar. Bei gesperrten Dateien, Reparse Points, alternativen Datenströmen, unbekannten Einträgen auf der obersten Ebene oder nicht unterstützten Pfaden kann die Migration abgelehnt werden.
 
 ## Bereinigen
 
@@ -36,4 +46,4 @@ Die bisherige Kategorienbereinigung einschließlich Papierkorb und Windows Updat
 - Inventar aus Uninstall, App Paths, Autostart, AppX, Prozessen, Diensten und Aufgaben. Quellen können unvollständig sein. Keine digitale Signaturprüfung oder verlässliche Erkennung veralteter Toolchains.
 - Optionaler SHA-256-Vergleich nach Größe für bis zu 50.000 Kandidaten in Standardordnern des Profils. Nur ausgewählte Bild-, Video-, Audioformate und PDF. Keine Löschaktion für Duplikate.
 - Offen bleiben automatische Migration weiterer Anwendungen, breitere Bereinigungsregeln, einheitliche Vorschau der Altaktionen und Tests mit echten Cloud-Platzhaltern, alternativen Shells, Skalierung und eingeschränkten Konten.
-- Tests mit `node --test tests/storage.test.mjs tests/pip-migration.test.mjs` unter Windows. Schreibtests ausschließlich in temporären Testordnern.
+- Tests mit `node --test tests/storage.test.mjs tests/pip-migration.test.mjs tests/tool-migration.test.mjs` unter Windows. Schreibtests ausschließlich in temporären Testordnern.
