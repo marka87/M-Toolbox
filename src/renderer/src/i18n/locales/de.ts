@@ -377,6 +377,7 @@ export const de = {
     consoleEmpty: 'Keine aktuellen Ausgaben vorhanden.'
   },
   storage: {
+    nodeActive: 'Übersprungen, weil Node.js oder npm läuft. Nach Abschluss erneut versuchen.',
     duplicates: 'Duplikate suchen',
     match: 'Gleiche Nummer = identischer SHA-256-Inhalt. Nur Medien und PDFs in Standardordnern.',
     reclaim: 'Maximal pro Gruppe freigebbar',

@@ -3,7 +3,8 @@
 ## Speicherverwaltung
 
 - [x] Lokale Analyse, Tiefenanalyse, Verlaufsvergleich und manuelle Verlagerungsplanung ([Umfang](docs/storage.md))
-- [ ] Verifizierte laufwerksübergreifende Quarantäne und Migration mit Rollback
+- [x] Verifizierte Quarantäne für npm-Protokolle zwischen lokalen NTFS-Laufwerken
+- [ ] Automatische Migration von Anwendungsdaten mit Rollback
 - [ ] Vollständige Scanergebnisse oberhalb der Speichergrenze und einheitliche Einzeldateivorschau für die bisherigen Kategorien
 
 ## Completed

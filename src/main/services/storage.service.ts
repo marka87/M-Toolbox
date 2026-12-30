@@ -32,13 +32,39 @@ function request<T>(action: string, data: unknown): Promise<T> {
             win.webContents.send(channel.CHANGE, { ...state, hashing: message.hashing })
         return
       }
+      if (message.prepare) {
+        let ok = false
+        try {
+          const db = DatabaseService.getInstance()
+          const entry = db.quarantineEntries().find((r) => r.id === message.prepare)
+          if (
+            entry?.pending &&
+            /^\d+-\d+-\d+$/.test(message.identity) &&
+            /^[a-zA-Z0-9+/]{43}=$/.test(message.digest) &&
+            Number.isSafeInteger(message.bytes)
+          ) {
+            db.saveQuarantine({
+              ...entry,
+              identity: message.identity,
+              digest: message.digest,
+              bytes: message.bytes
+            })
+            ok = true
+          }
+        } catch {
+          console.warn('Quarantine manifest write failed')
+        }
+        current.postMessage({ action: 'ack', data: { id: message.prepare, ok } })
+        return
+      }
       if (message.manifest) {
         try {
           const db = DatabaseService.getInstance()
           const entry = db.quarantineEntries().find((r) => r.id === message.manifest)
           if (entry && message.mode === 'quarantine' && message.ok)
             db.saveQuarantine({ ...entry, pending: false })
-          else if (message.ok || message.mode === 'quarantine') db.forgetQuarantine(message.manifest)
+          else if (message.ok || (message.mode === 'quarantine' && !entry?.digest))
+            db.forgetQuarantine(message.manifest)
         } catch {
           console.warn('Check pending quarantine entries')
         }
@@ -228,19 +254,33 @@ export function registerStorage(win: BrowserWindow) {
       } else if (op === 'clean' || op === 'quarantine') {
         const rows = await request<(StorageRow & { identity: string; stamp: string })[]>('preview', arg)
         let entries: QuarantineEntry[] | undefined
+        let cross = false
         if (op === 'quarantine') {
           const choice = await dialog.showOpenDialog(win, {
             properties: ['openDirectory'],
-            title: de ? 'Privater Ordner auf demselben Laufwerk' : 'Private folder on the same drive'
+            title: de
+              ? 'Privater Ordner · möglichst auf anderem NTFS-Laufwerk'
+              : 'Private folder · preferably on another NTFS drive'
           })
           if (choice.canceled) return
           const folder = choice.filePaths[0]
           const key = folder.toLowerCase()
-          const blocked = [process.env.SystemRoot, process.env.ProgramFiles, process.env['ProgramFiles(x86)'],process.env.ProgramData]
-          if(blocked.some(p=>p && (key===p.toLowerCase() || key.startsWith(p.toLowerCase()+'\\'))))
-            throw Error(de?'Privaten Ordner auswählen':'Choose a private folder')
-          if (folder.slice(0, 3).toLowerCase() !== rows[0].path.slice(0, 3).toLowerCase())
-            throw Error(de ? 'Gleiches Laufwerk erforderlich' : 'Same drive required')
+          const blocked = [
+            process.env.SystemRoot,
+            process.env.ProgramFiles,
+            process.env['ProgramFiles(x86)'],
+            process.env.ProgramData
+          ]
+          if (blocked.some((p) => p && (key === p.toLowerCase() || key.startsWith(p.toLowerCase() + '\\'))))
+            throw Error(de ? 'Privaten Ordner auswählen' : 'Choose a private folder')
+          if (!/^[a-z]:\\/i.test(folder) || folder.length <= 3 || path.normalize(folder) !== folder)
+            throw Error(de ? 'Lokalen Ordner auswählen' : 'Choose a local folder')
+          cross = folder.slice(0, 3).toLowerCase() !== rows[0].path.slice(0, 3).toLowerCase()
+          if (cross) {
+            const disk = await statfs(folder.slice(0, 3))
+            if (disk.bavail * disk.bsize < rows.reduce((total, row) => total + row.size, 0))
+              throw Error(de ? 'Zu wenig freier Speicher' : 'Insufficient free space')
+          }
           entries = rows.map((r) => {
             const id = randomUUID()
             return {
@@ -271,9 +311,13 @@ export function registerStorage(win: BrowserWindow) {
             rows.reduce((s, r) => s + r.bytes, 0) +
             ' B',
           detail: entries
-            ? (de
-                ? 'Kein Platzgewinn. Rückgabe über den Verlauf. '
-                : 'No space reclaimed. Restore from History. ') +
+            ? (cross
+                ? de
+                  ? 'Kopie auf NTFS mit SHA-256-Prüfung. Rückgabe über den Verlauf. Nicht unterstützte Dateien werden übersprungen.\n'
+                  : 'NTFS copy with SHA-256 verification. Restore from History. Unsupported files are skipped.\n'
+                : de
+                  ? 'Kein Platzgewinn. Rückgabe über den Verlauf. '
+                  : 'No space reclaimed. Restore from History. ') +
               entries.map((r) => r.original + ' → ' + r.stored).join('\n')
             : (de
                 ? 'Geringes Risiko. Diagnoseprotokolle gehen endgültig verloren. Keine Wiederherstellung.'

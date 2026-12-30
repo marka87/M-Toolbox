@@ -379,6 +379,7 @@ export const en: TranslationDict = {
     consoleEmpty: 'No live output currently available.'
   },
   storage: {
+    nodeActive: 'Skipped because Node.js or npm is running. Retry after it exits.',
     duplicates: 'Find duplicates',
     match: 'Matching numbers share a SHA-256 digest. Media and PDFs in standard folders only.',
     reclaim: 'Maximum reclaimable per group',

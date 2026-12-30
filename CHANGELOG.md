@@ -2,6 +2,13 @@
 
 Alle wichtigen Änderungen an M-Toolbox werden hier dokumentiert. Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1.1.0/) und Semantic Versioning.
 
+## [2.9.1] - 2026-12-30
+
+### Hinzugefügt
+
+- Quarantäne und Wiederherstellung alter npm-Protokolle zwischen lokalen NTFS-Laufwerken mit privater Kopie, SHA-256-Vergleich und Manifestbestätigung.
+- Hinweis im Ergebnis und Verlauf, wenn laufende Node.js- oder npm-Prozesse die Aktion blockieren.
+
 ## [2.9.0] - 2026-12-30
 
 ### Hinzugefügt

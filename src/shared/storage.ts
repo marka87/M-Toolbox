@@ -52,6 +52,7 @@ export interface Snapshot {
 export interface CleanupLog {
   mode?: string
   time: number
+  active?: number
   removed: number
   skipped: number
   delta: number
@@ -84,6 +85,7 @@ export interface QuarantineEntry {
   id: string
   original: string
   stored: string
+  digest?: string
   identity: string
   stamp: string
   bytes: number

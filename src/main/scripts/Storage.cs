@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
@@ -148,7 +150,63 @@ public static class Storage {
     }
     [DllImport("kernel32")]
     static extern bool SetFileInformationByHandle(SafeFileHandle h,int kind,IntPtr value,int length);
-    public static void RemoveLog(string p,string id,string stamp,string target="") {
+    [DllImport("kernel32")]
+    static extern bool SetFileTime(SafeFileHandle h,ref long created,ref long accessed,ref long modified);
+
+    static string Hash(FileStream stream) {
+        stream.Position=0;
+        using(var sha=System.Security.Cryptography.SHA256.Create())
+            return Convert.ToBase64String(sha.ComputeHash(stream));
+    }
+    static void Discard(SafeFileHandle handle) {
+        int yes=1;
+        if(!SetFileInformationByHandle(handle,4,ref yes,4)) throw new IOException();
+    }
+    static void Transfer(FileStream source,Info original,string target,string digest) {
+        WithParents(target,delegate {
+            var drive=new DriveInfo(target.Substring(0,3));
+            // Reject alternate streams and attributes we cannot preserve on a new file.
+            var streams=new long[512];
+            if(drive.DriveFormat!="NTFS" || drive.AvailableFreeSpace<source.Length ||
+               (original.attrs & ~0xA0u)!=0 ||
+               !GetFileInformationByHandleEx(source.SafeFileHandle,7,streams,4096) ||
+               (uint)streams[0]!=0 || streams[1]!=source.Length) throw new IOException();
+            var acl=new FileSecurity();
+            acl.SetAccessRuleProtection(true,false);
+            acl.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User,
+                FileSystemRights.FullControl,AccessControlType.Allow));
+            string temp=target+"."+Guid.NewGuid().ToString("N")+".partial";
+            using(var copy=new FileStream(temp,FileMode.CreateNew,
+                FileSystemRights.Read | FileSystemRights.Write | FileSystemRights.Delete,
+                FileShare.None,65536,FileOptions.WriteThrough,acl)) {
+                bool published=false;
+                try {
+                    source.Position=0;
+                    source.CopyTo(copy);
+                    copy.Flush(true);
+                    if(source.Length!=copy.Length || Hash(copy)!=digest) throw new IOException();
+                    long created=((long)original.createdHigh<<32)|original.createdLow;
+                    long accessed=((long)original.accessHigh<<32)|original.accessLow;
+                    long modified=original.Modified;
+                    Info dest;
+                    var allocation=new long[3];
+                    if(!SetFileTime(copy.SafeFileHandle,ref created,ref accessed,ref modified) ||
+                       !GetFileInformationByHandle(copy.SafeFileHandle,out dest) || dest.Modified!=modified ||
+                       !GetFileInformationByHandleEx(copy.SafeFileHandle,1,allocation,24)) throw new IOException();
+                    // Wait for the worker and SQLite manifest before committing the transfer.
+                    Console.WriteLine("ready|"+dest.Id+"|"+digest+"|"+allocation[0]);
+                    Console.Out.Flush();
+                    if(Console.ReadLine()!="commit") throw new IOException();
+                    Rename(copy.SafeFileHandle,target);
+                    published=true;
+                    Discard(source.SafeFileHandle);
+                } finally {
+                    if(!published) Discard(copy.SafeFileHandle);
+                }
+            }
+        });
+    }
+    public static void RemoveLog(string p,string id,string stamp,string target="",string expected="") {
         WithParents(p,delegate {
             Info i;
             using(var h=Open(p,true,out i)) {
@@ -158,9 +216,13 @@ public static class Storage {
                     byte[] header=new byte[128];
                     int n=stream.Read(header,0,header.Length);
                     if(!System.Text.Encoding.UTF8.GetString(header,0,n).StartsWith("0 verbose cli ")) throw new IOException();
-                    if(target.Length>0) { Rename(h,target); return; }
-                    int yes=1;
-                    if(!SetFileInformationByHandle(h,4,ref yes,4)) throw new IOException();
+                    bool cross=target.Length>0 && !String.Equals(p.Substring(0,3),target.Substring(0,3),StringComparison.OrdinalIgnoreCase);
+                    string digest=(cross || expected.Length>0)?Hash(stream):"";
+                    if(expected.Length>0 && expected!=digest) throw new IOException();
+                    if(cross && new DriveInfo(p.Substring(0,3)).DriveFormat!="NTFS") throw new IOException();
+                    if(cross) Transfer(stream,i,target,digest);
+                    else if(target.Length>0) Rename(h,target);
+                    else Discard(h);
                 }
             }
         });

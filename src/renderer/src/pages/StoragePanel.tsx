@@ -216,6 +216,7 @@ function History() {
           {new Date(l.time).toLocaleString()} · npm ·{' '}
           {l.mode === 'restore' ? t.restore : l.mode === 'quarantine' ? t.quarantine : t.removed} {l.removed}{' '}
           · {t.skipped} {l.skipped} · {t.delta} {signed(l.delta)}
+          {!!l.active && <span className="block text-amber-500">{t.nodeActive} ({l.active})</span>}
         </p>
       ))}
     </section>
@@ -337,6 +338,7 @@ export function StoragePanel({ tab }: { tab: StorageTab }) {
         <p>
           npm · {log.mode === 'restore' ? t.restore : log.mode === 'quarantine' ? t.quarantine : t.removed}{' '}
           {log.removed} · {t.skipped} {log.skipped} · {t.delta} {signed(log.delta)}
+          {!!log.active && <span className="block text-amber-500">{t.nodeActive} ({log.active})</span>}
         </p>
       )}
       {tab === 'history' ? (

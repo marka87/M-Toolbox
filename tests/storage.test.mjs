@@ -196,3 +196,67 @@ test('exclusive handle rejects locked, changed, offline and unrecognized logs', 
   })
   assert.equal(fs.existsSync(p), false)
 })
+
+test(
+  'NTFS transfer requires acknowledgement, verifies content and restores without overwriting',
+  windows,
+  (t) => {
+    const root = temp(t)
+    if (path.parse(root).root.toLowerCase() === path.parse(process.cwd()).root.toLowerCase())
+      return t.skip('requires workspace and TEMP on separate drives')
+    const other = fs.mkdtempSync(path.resolve('mt-quarantine-test-'))
+    t.after(() => fs.rmSync(other, { recursive: true, force: true }))
+    const p = path.join(root, name),
+      q = path.join(other, 'test.mtq')
+    const content = '0 verbose cli test ' + 'x'.repeat(100000)
+    fs.writeFileSync(p, content)
+    fs.utimesSync(p, 1000000000, 1000000000)
+    const script = String.raw`
+    $ErrorActionPreference='Stop'
+    Add-Type -TypeDefinition (Get-Content -Raw src/main/scripts/Storage.cs)
+    $p=$env:MT_TEST
+    $q=$env:MT_DEST
+    $output=[IO.StringWriter]::new()
+    $prior=[Console]::Out
+    [Console]::SetOut($output)
+    [Storage]::Scan((Split-Path $p))
+    $row=$output.ToString().Trim().Split([char]10)[-1].Trim().Split([char]9)
+    $id=$row[7];$stamp=$row[4]
+    Set-Content -LiteralPath $p -Stream Extra -Value 'keep'
+    [IO.File]::SetLastWriteTimeUtc($p,[DateTime]::FromFileTimeUtc([long]$stamp))
+    [Console]::SetIn([IO.StringReader]::new('commit'))
+    try { [Storage]::RemoveLog($p,$id,$stamp,$q) } catch {}
+    if (!(Test-Path $p) -or (Test-Path $q)) { throw 'alternate stream lost' }
+    [IO.File]::WriteAllText($p+'.new',[IO.File]::ReadAllText($p))
+    [IO.File]::Delete($p)
+    [IO.File]::Move($p+'.new',$p)
+    [IO.File]::SetLastWriteTimeUtc($p,[DateTime]::FromFileTimeUtc([long]$stamp))
+    [Storage]::Scan((Split-Path $p))
+    $id=$output.ToString().Trim().Split([char]10)[-1].Trim().Split([char]9)[7]
+    [Console]::SetIn([IO.StringReader]::new('abort'))
+    try { [Storage]::RemoveLog($p,$id,$stamp,$q) } catch {}
+    if (!(Test-Path $p) -or (Test-Path $q)) { throw 'unacknowledged transfer' }
+    [Console]::SetIn([IO.StringReader]::new('commit'))
+    [Storage]::RemoveLog($p,$id,$stamp,$q)
+    $ready=$output.ToString().Trim().Split([char]10)[-1].Trim().Split('|')
+    if ((Test-Path $p) -or !(Test-Path $q)) { throw 'transfer failed' }
+    [Console]::SetIn([IO.StringReader]::new('commit'))
+    try { [Storage]::RemoveLog($q,$ready[1],$stamp,$p,'wrong') } catch {}
+    if ((Test-Path $p) -or !(Test-Path $q)) { throw 'hash bypass' }
+    [IO.File]::WriteAllText($p,'keep')
+    try { [Storage]::RemoveLog($q,$ready[1],$stamp,$p,$ready[2]) } catch {}
+    if ([IO.File]::ReadAllText($p) -ne 'keep') { throw 'overwrite' }
+    [IO.File]::Delete($p)
+    [Console]::SetIn([IO.StringReader]::new('commit'))
+    [Storage]::RemoveLog($q,$ready[1],$stamp,$p,$ready[2])
+    [Console]::SetOut($prior)
+  `
+    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+      env: { ...process.env, MT_TEST: p, MT_DEST: q }
+    })
+    assert.equal(fs.readFileSync(p, 'utf8'), content)
+    assert.equal(fs.statSync(p).mtimeMs, 1000000000000)
+    assert.deepEqual(fs.readdirSync(other), [])
+    assert.deepEqual(fs.readdirSync(root), [name])
+  }
+)

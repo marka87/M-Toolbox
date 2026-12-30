@@ -33,7 +33,8 @@ async function run(script, env, receive, input = '', timeout = 0) {
     if (error.length < 500) error += b
   })
   proc.stdin.on('error', () => {})
-  proc.stdin.end(input)
+  if (Array.isArray(input)) proc.stdin.write(input[0] + '\n')
+  else proc.stdin.end(input)
   const done = new Promise((resolve) => {
     proc.on('error', () => resolve(-1))
     proc.on('close', resolve)
@@ -371,6 +372,7 @@ function preview(ids) {
     return r
   })
 }
+let awaitingCommit
 async function clean({ ids, entries, mode }) {
   const recover = mode === 'restore' || mode === 'purge'
   const logs = recover
@@ -380,6 +382,7 @@ async function clean({ ids, entries, mode }) {
     const e = entries?.[n]
     if (!e) return ''
     if (
+      (e.digest !== undefined && !/^[a-zA-Z0-9+/]{43}=$/.test(e.digest)) ||
       !eligible(e.original, Math.floor(Number(e.stamp) / 10000) - 11644473600000) ||
       !/^[a-z]:\\/i.test(e.stored) ||
       path.normalize(e.stored) !== e.stored ||
@@ -398,19 +401,19 @@ async function clean({ ids, entries, mode }) {
     return s.bavail * s.bsize
   }
   const before = free()
-  send({progress:0})
-  let removed = 0,
+  send({ progress: 0 })
+  let active = 0,
+    removed = 0,
     processed = 0
-  const input = logs
-    .map((r, n) =>
-      [
-        Buffer.from(r.path, 'utf16le').toString('base64'),
-        r.identity,
-        r.stamp,
-        Buffer.from(targets[n], 'utf16le').toString('base64')
-      ].join('|')
-    )
-    .join('\n')
+  const input = logs.map((r, n) =>
+    [
+      Buffer.from(r.path, 'utf16le').toString('base64'),
+      r.identity,
+      r.stamp,
+      Buffer.from(targets[n], 'utf16le').toString('base64'),
+      entries?.[n]?.digest || ''
+    ].join('|')
+  )
   try {
     await run(
       compile +
@@ -418,26 +421,41 @@ async function clean({ ids, entries, mode }) {
       while ($line=[Console]::ReadLine()) {
         $parts=$line.Split('|')
         try {
-          if (Get-Process node,npm -ErrorAction SilentlyContinue) { throw 'active' }
-          [Storage]::RemoveLog([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($parts[0])),$parts[1],$parts[2],[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($parts[3])))
+          if (Get-Process node,npm -ErrorAction SilentlyContinue) { [Console]::WriteLine('active'); continue }
+          [Storage]::RemoveLog([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($parts[0])),$parts[1],$parts[2],[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($parts[3])),$parts[4])
           [Console]::WriteLine('ok')
         } catch { [Console]::WriteLine('skip') }
       }`,
       {},
       (line) => {
+        if (line.startsWith('ready|')) {
+          const [, identity, digest, bytes] = line.split('|')
+          if (mode === 'restore') child.stdin.write('commit\n')
+          else {
+            awaitingCommit = entries[processed].id
+            send({ prepare: awaitingCommit, identity, digest, bytes: Number(bytes) })
+          }
+          return
+        }
+        if (line === 'active') active++
         if (line === 'ok') removed++
         if (entries) send({ manifest: entries[processed].id, mode, ok: line === 'ok' })
         send({ progress: ++processed })
+        if (processed < input.length) child.stdin.write(input[processed] + '\n')
+        else child.stdin.end()
       },
-      input
+      input,
+      300000
     )
   } finally {
+    awaitingCommit = undefined
     ready = false
     send({
       cleanup: {
         mode,
         removed,
         skipped: logs.length - removed,
+        active,
         delta: free() - before,
         time: Date.now(),
         cancelled
@@ -446,6 +464,11 @@ async function clean({ ids, entries, mode }) {
   }
 }
 parentPort.on('message', async ({ id, action, data }) => {
+  if (action === 'ack' && awaitingCommit && data.id === awaitingCommit) {
+    awaitingCommit = undefined
+    child?.stdin.write(data.ok ? 'commit\n' : 'abort\n')
+    return
+  }
   if (action === 'cancel') {
     cancelled = true
     child?.kill()
