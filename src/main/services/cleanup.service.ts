@@ -21,6 +21,25 @@ interface CategoryDefinition {
   isRecycleBin?: boolean
 }
 
+// Legacy category scans must not descend through a redirected cache root.
+async function localDirectory(dir:string):Promise<boolean> {
+  if (!/^[a-z]:\\/i.test(dir) || path.normalize(dir)!==dir) return false
+  try {
+    let current=path.parse(dir).root
+    for (const part of dir.slice(current.length).split('\\')) {
+      if (/^(\.git|\.ssh|\.aws|\.codex|\.claude|node_modules|DriverStore|System32)$/i.test(part)) return false
+      current=path.join(current,part)
+      const info=await fs.promises.lstat(current)
+      if (!info.isDirectory() || info.isSymbolicLink()) return false
+    }
+    return true
+  } catch { return false }
+}
+
+function protectedFile(name:string) {
+  return /^(\.env($|\.)|credentials|auth\.json)|\.(key|pem|jks|keystore|pfx|db|sqlite3?|git|ts|tsx|js|jsx|py|rs|java|kt|cpp|cs|go)$/i.test(name)
+}
+
 export class CleanupService {
   private static instance: CleanupService
 
@@ -172,7 +191,7 @@ export class CleanupService {
     let sizeBytes = 0
     let fileCount = 0
 
-    if (!fs.existsSync(dirPath)) {
+    if (!await localDirectory(dirPath)) {
       return { sizeBytes, fileCount }
     }
 
@@ -187,12 +206,14 @@ export class CleanupService {
           const sub = await this.scanDirectory(fullPath, filter)
           sizeBytes += sub.sizeBytes
           fileCount += sub.fileCount
-        } else if (entry.isFile() || entry.isSymbolicLink()) {
+        } else if (entry.isFile()) {
           if (filter && !filter(entry.name)) {
             continue
           }
           try {
-            const stat = await fs.promises.stat(fullPath)
+            if (protectedFile(entry.name)) continue
+            const stat = await fs.promises.lstat(fullPath)
+            if (!stat.isFile() || stat.nlink!==1) continue
             sizeBytes += stat.size
             fileCount++
           } catch {
@@ -312,7 +333,7 @@ export class CleanupService {
         fileCount,
         paths: validPaths,
         riskLevel: def.riskLevel,
-        selected: sizeBytes > 0
+        selected: false
       })
     }
 
@@ -339,7 +360,7 @@ export class CleanupService {
     let deletedCount = 0
     let skippedCount = 0
 
-    if (!fs.existsSync(dirPath)) {
+    if (!await localDirectory(dirPath)) {
       return { freedBytes, deletedCount, skippedCount }
     }
 
@@ -361,13 +382,15 @@ export class CleanupService {
           } catch {
             // Wenn nicht leer oder gesperrt, behalten
           }
-        } else if (entry.isFile() || entry.isSymbolicLink()) {
+        } else if (entry.isFile()) {
           if (filter && !filter(entry.name)) {
             continue
           }
 
           try {
-            const stat = await fs.promises.stat(fullPath)
+            if (protectedFile(entry.name)) continue
+            const stat = await fs.promises.lstat(fullPath)
+            if (!stat.isFile() || stat.nlink!==1) continue
             await fs.promises.unlink(fullPath)
             freedBytes += stat.size
             deletedCount++
@@ -439,7 +462,7 @@ export class CleanupService {
             }
           }
 
-          if (beforeFiles > 0) {
+          if (beforeFiles > 0 && await localDirectory(paths[0])) {
             const isAdmin = await this.checkElevation()
             const cleanScript = [
               'Stop-Service -Name wuauserv,bits,dosvc -Force -ErrorAction SilentlyContinue',

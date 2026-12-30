@@ -28,14 +28,7 @@ export function useCleanup() {
       setCategories(res.categories || [])
       setDisks(res.disks || [])
 
-      // Initial alle Kategorien mit gefundenen Daten markieren
-      const initialSelected = new Set<string>()
-      for (const cat of res.categories || []) {
-        if (cat.sizeBytes > 0) {
-          initialSelected.add(cat.id)
-        }
-      }
-      setSelectedIds(initialSelected)
+      setSelectedIds(new Set())
     } catch (err: any) {
       console.error('[useCleanup] Fehler beim Scan:', err)
       setError(err?.message || 'Fehler beim Scannen des Speicherplatzes.')

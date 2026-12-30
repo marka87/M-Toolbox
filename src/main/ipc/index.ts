@@ -3,6 +3,7 @@ import { IPC_CHANNELS } from '../../shared/channels'
 import { DashboardService } from '../services/dashboard.service'
 import { SoftwareService } from '../services/software.service'
 import { BackupService } from '../services/backup.service'
+import { registerStorage } from '../services/storage.service'
 import { cleanupService } from '../services/cleanup.service'
 import { repairService, REPAIR_ACTIONS } from '../services/repair.service'
 import { tweakService } from '../services/tweak.service'
@@ -347,6 +348,8 @@ export function registerIpcHandlers(mainWindow: BrowserWindow): void {
     }
     return result.filePath
   })
+
+  registerStorage(mainWindow)
 
   // Cleanup Center IPC
   ipcMain.handle(IPC_CHANNELS.CLEANUP.SCAN, async () => {

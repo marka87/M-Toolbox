@@ -1,3 +1,5 @@
+import { StoragePanel } from './StoragePanel'
+import type { StorageTab } from '@shared/storage'
 import React, { useState } from 'react'
 import {
   Trash2,
@@ -64,7 +66,7 @@ export const CleanupPage: React.FC = () => {
   } = useCleanup()
 
   const [confirmModalOpen, setConfirmModalOpen] = useState(false)
-  const [activeTab, setActiveTab] = useState<'disk' | 'bloatware'>('disk')
+  const [activeTab, setActiveTab] = useState<'disk' | 'bloatware' | StorageTab>('disk')
 
   const hasSelection = selectedIds.size > 0 && selectedTotalSize > 0
 
@@ -109,7 +111,7 @@ export const CleanupPage: React.FC = () => {
       </div>
 
       {/* Tab Navigation */}
-      <div className="flex items-center gap-2 border-b border-fluent-border/60 pb-3">
+      <div className="flex flex-wrap items-center gap-2 border-b border-fluent-border/60 pb-3">
         <button
           onClick={() => setActiveTab('disk')}
           className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all ${
@@ -133,9 +135,17 @@ export const CleanupPage: React.FC = () => {
           <ShieldAlert className="w-4 h-4" />
           <span>{t.cleanup.tabBloatware}</span>
         </button>
+        {(['analyzer','deep','move','history'] as const).map(tab => (
+          <button key={tab} onClick={() => setActiveTab(tab)}
+            className={`px-4 py-2 rounded-xl text-xs font-semibold ${activeTab===tab?'bg-fluent-accent text-white':'text-fluent-muted hover:bg-fluent-card'}`}>
+            {t.storage[tab]}
+          </button>
+        ))}
       </div>
 
-      {activeTab === 'bloatware' ? (
+      {activeTab !== 'disk' && activeTab !== 'bloatware' ? (
+        <StoragePanel tab={activeTab} />
+      ) : activeTab === 'bloatware' ? (
         <BloatwareTab />
       ) : (
         <>
@@ -381,9 +391,15 @@ export const CleanupPage: React.FC = () => {
                 <strong className="text-fluent-text">{formatBytes(selectedTotalSize)}</strong>
                 {t.cleanup.confirmNote.split('{size}')[1] || ''}
               </p>
-              <p className="text-[11px] text-emerald-400">
+              <p className="text-[11px] text-amber-500">
                 {t.cleanup.confirmSafetyCheck}
               </p>
+              <div className="max-h-44 overflow-y-auto space-y-2 select-text">
+                {categories.filter(c=>selectedIds.has(c.id)).map(c=><div key={c.id}>
+                  <b>{c.name} · {c.fileCount} · {formatBytes(c.sizeBytes)}</b>
+                  {c.paths.map(p=><p className="break-all" key={p}>{p}</p>)}
+                </div>)}
+              </div>
             </div>
 
             <div className="flex items-center justify-end gap-2.5 pt-2">

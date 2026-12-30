@@ -1,0 +1,295 @@
+import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { statfs } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { Worker } from 'node:worker_threads'
+import path from 'node:path'
+import { IPC_CHANNELS } from '../../shared/channels'
+import type { StorageState, StorageRow, StorageQuery, QuarantineEntry } from '../../shared/storage'
+import { DatabaseService } from './database.service'
+
+const channel = IPC_CHANNELS.STORAGE
+let worker: Worker | undefined
+let state: StorageState = {}
+let serial = 0
+let locked = false
+const pending = new Map<number, { resolve: (value: any) => void; reject: (reason: Error) => void }>()
+
+function request<T>(action: string, data: unknown): Promise<T> {
+  if (!worker) {
+    const current = new Worker(path.join(__dirname, '../scripts/storage-worker.cjs'))
+    worker = current
+    current.on('message', (message) => {
+      if (message.id) {
+        const job = pending.get(message.id)
+        pending.delete(message.id)
+        if (message.error) job?.reject(new Error(message.error))
+        else job?.resolve(message.result)
+        return
+      }
+      if (message.hashing) {
+        for (const win of BrowserWindow.getAllWindows())
+          if (win.webContents.id === owner)
+            win.webContents.send(channel.CHANGE, { ...state, hashing: message.hashing })
+        return
+      }
+      if (message.manifest) {
+        try {
+          const db = DatabaseService.getInstance()
+          const entry = db.quarantineEntries().find((r) => r.id === message.manifest)
+          if (entry && message.mode === 'quarantine' && message.ok)
+            db.saveQuarantine({ ...entry, pending: false })
+          else if (message.ok || message.mode === 'quarantine') db.forgetQuarantine(message.manifest)
+        } catch {
+          console.warn('Check pending quarantine entries')
+        }
+        return
+      }
+      state = message
+      if ((state.summary && !state.summary.limited) || state.cleanup) {
+        try {
+          DatabaseService.getInstance().logActivity(
+            'storage',
+            state.summary ? 'snapshot' : 'cleanup',
+            state.cleanup?.skipped || state.summary?.skipped ? 'warning' : 'success',
+            JSON.stringify(state.summary ?? state.cleanup)
+          )
+        } catch {
+          console.warn('Storage history unavailable')
+        }
+      }
+      if (state.progress !== undefined) notify()
+    })
+    current.on('error', () => console.warn('Storage worker failed'))
+    current.on('exit', () => {
+      worker = undefined
+      state = {}
+      for (const job of pending.values()) job.reject(new Error('Worker stopped'))
+      pending.clear()
+    })
+  }
+  const id = ++serial
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject })
+    worker!.postMessage({ id, action, data })
+  })
+}
+
+function notify() {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed() && win.webContents.id === owner) win.webContents.send(channel.CHANGE, state)
+  }
+}
+let timer: NodeJS.Timeout | undefined
+function schedule(hours: number) {
+  if (timer) clearInterval(timer)
+  if (![1, 6, 24].includes(hours)) return
+  // Only sample volumes previously selected through the native picker.
+  timer = setInterval(async () => {
+    try {
+      const db = DatabaseService.getInstance()
+      const disks = new Set<string>()
+      for (const row of db.getActivity('storage', 'snapshot', 90)) {
+        const drive = JSON.parse(row.details!).root.slice(0, 3)
+        if (/^[a-z]:\\$/i.test(drive)) disks.add(drive)
+      }
+      const samples = []
+      for (const root of disks) {
+        const stat = await statfs(root).catch(() => undefined)
+        if (stat)
+          samples.push({
+            root,
+            time: Date.now(),
+            total: stat.blocks * stat.bsize,
+            free: stat.bavail * stat.bsize
+          })
+      }
+      if (samples.length) db.logActivity('storage', 'capacity', 'success', JSON.stringify(samples))
+    } catch {
+      console.warn('Storage sampling unavailable')
+    }
+  }, hours * 3600000)
+  timer.unref()
+}
+function intervalHours() {
+  return Number(DatabaseService.getInstance().getActivity('storage', 'interval', 1)[0]?.details) || 0
+}
+let owner = -1
+export function registerStorage(win: BrowserWindow) {
+  owner = win.webContents.id
+  try {
+    schedule(intervalHours())
+  } catch {
+    console.warn('Storage sampling unavailable')
+  }
+  win.once('closed', () => {
+    if (timer) clearInterval(timer)
+    worker?.postMessage({ action: 'cancel' })
+  })
+  ipcMain.handle(channel.REQUEST, async (e, op: string, arg: unknown, de: boolean) => {
+    if (e.sender.id !== owner || e.senderFrame !== e.sender.mainFrame) throw Error('Forbidden')
+    if (op === 'state') return state
+    if (op === 'cancel') {
+      worker?.postMessage({ action: 'cancel' })
+      return
+    }
+    if (op === 'entries') return DatabaseService.getInstance().quarantineEntries()
+    if (op === 'interval') {
+      if (typeof arg !== 'number' || ![0, 1, 6, 24].includes(arg)) throw Error('Invalid interval')
+      DatabaseService.getInstance().logActivity('storage', 'interval', 'success', String(arg))
+      schedule(arg)
+      return
+    }
+    if (op === 'history') {
+      const read = (key: string) =>
+        DatabaseService.getInstance()
+          .getActivity('storage', key, 90)
+          .map((row) => JSON.parse(row.details!))
+      return {
+        snapshots: read('snapshot'),
+        logs: read('cleanup'),
+        capacity: read('capacity').flat(),
+        hours: intervalHours()
+      }
+    }
+    if (locked) throw Error('Busy')
+    if (op === 'query') {
+      const q = arg as StorageQuery
+      if (
+        !q ||
+        !['tree', 'files', 'folders', 'extensions', 'deep', 'move', 'duplicates'].includes(q.view) ||
+        !['bytes', 'size', 'name', 'date', 'files'].includes(q.sort) ||
+        typeof q.search !== 'string' ||
+        q.search.length > 512 ||
+        !Array.isArray(q.expanded) ||
+        q.expanded.length > 1024 ||
+        !q.expanded.every(Number.isSafeInteger) ||
+        !Number.isSafeInteger(q.folder) ||
+        !Number.isSafeInteger(q.offset) ||
+        q.offset < 0 ||
+        typeof q.reverse !== 'boolean'
+      )
+        throw Error('Invalid query')
+      return request('query', q)
+    }
+    locked = true
+    try {
+      if (op === 'duplicates') {
+        const answer = await dialog.showMessageBox(win, {
+          type: 'question',
+          buttons: de ? ['Abbrechen', 'Vergleichen'] : ['Cancel', 'Compare'],
+          defaultId: 0,
+          cancelId: 0,
+          message: de
+            ? 'Lokale Medien und PDF-Dateien im Benutzerprofil vollständig lesen und vergleichen?'
+            : 'Read and compare local media and PDF files in the user profile?',
+          detail: de
+            ? 'Nur Standardordner. Kein automatisches Löschen.'
+            : 'Standard folders only. No automatic deletion.'
+        })
+        if (answer.response === 1) return await request('duplicates', null)
+      } else if (op === 'destination' && Number.isInteger(arg)) {
+        const choice = await dialog.showOpenDialog(win, { properties: ['openDirectory'] })
+        if (!choice.canceled) return await request('destination', { id: arg, folder: choice.filePaths[0] })
+      } else if (op === 'location') {
+        const row = await request<StorageRow>('location', arg)
+        shell.showItemInFolder(row.path)
+      } else if (op === 'scan') {
+        let root: string
+        if (arg === undefined) {
+          const choice = await dialog.showOpenDialog(win, { properties: ['openDirectory'] })
+          if (choice.canceled) return
+          root = choice.filePaths[0]
+        } else {
+          const row = await request<StorageRow>('location', arg)
+          if (!row.dir) throw Error('Directory required')
+          root = row.path
+        }
+        if (!/^[a-z]:\\/i.test(root) || path.normalize(root) !== root || /[:\r\n\t]/.test(root.slice(2)))
+          throw Error('Invalid path')
+        await request('scan', root)
+      } else if (op === 'recover') {
+        const { id, restore } = arg as { id: string; restore: boolean }
+        const entry = DatabaseService.getInstance()
+          .quarantineEntries()
+          .find((r) => r.id === id)
+        if (!entry || typeof restore !== 'boolean') throw Error('Invalid manifest')
+        const mode = restore ? 'restore' : 'purge'
+        const answer = await dialog.showMessageBox(win, {
+          type: 'warning',
+          cancelId: 0,
+          defaultId: 0,
+          buttons: de
+            ? ['Abbrechen', restore ? 'Wiederherstellen' : 'Endgültig löschen']
+            : ['Cancel', restore ? 'Restore' : 'Delete permanently'],
+          message: entry.stored,
+          detail: restore ? '→ ' + entry.original : de ? 'Keine Wiederherstellung.' : 'No recovery.'
+        })
+        if (answer.response === 1) await request('clean', { mode, entries: [entry] })
+      } else if (op === 'clean' || op === 'quarantine') {
+        const rows = await request<(StorageRow & { identity: string; stamp: string })[]>('preview', arg)
+        let entries: QuarantineEntry[] | undefined
+        if (op === 'quarantine') {
+          const choice = await dialog.showOpenDialog(win, {
+            properties: ['openDirectory'],
+            title: de ? 'Privater Ordner auf demselben Laufwerk' : 'Private folder on the same drive'
+          })
+          if (choice.canceled) return
+          const folder = choice.filePaths[0]
+          const key = folder.toLowerCase()
+          const blocked = [process.env.SystemRoot, process.env.ProgramFiles, process.env['ProgramFiles(x86)'],process.env.ProgramData]
+          if(blocked.some(p=>p && (key===p.toLowerCase() || key.startsWith(p.toLowerCase()+'\\'))))
+            throw Error(de?'Privaten Ordner auswählen':'Choose a private folder')
+          if (folder.slice(0, 3).toLowerCase() !== rows[0].path.slice(0, 3).toLowerCase())
+            throw Error(de ? 'Gleiches Laufwerk erforderlich' : 'Same drive required')
+          entries = rows.map((r) => {
+            const id = randomUUID()
+            return {
+              id,
+              original: r.path,
+              stored: path.join(folder, id + '.mtq'),
+              identity: r.identity,
+              stamp: r.stamp,
+              bytes: r.bytes,
+              time: Date.now(),
+              pending: true
+            }
+          })
+        }
+        const result = await dialog.showMessageBox(win, {
+          type: 'warning',
+          defaultId: 0,
+          cancelId: 0,
+          buttons: de
+            ? ['Abbrechen', entries ? 'Quarantäne' : 'Endgültig löschen']
+            : ['Cancel', entries ? 'Quarantine' : 'Delete permanently'],
+          message:
+            'npm · ' +
+            rows.length +
+            ' ' +
+            (de ? 'Dateien' : 'files') +
+            ' · ≤ ' +
+            rows.reduce((s, r) => s + r.bytes, 0) +
+            ' B',
+          detail: entries
+            ? (de
+                ? 'Kein Platzgewinn. Rückgabe über den Verlauf. '
+                : 'No space reclaimed. Restore from History. ') +
+              entries.map((r) => r.original + ' → ' + r.stored).join('\n')
+            : (de
+                ? 'Geringes Risiko. Diagnoseprotokolle gehen endgültig verloren. Keine Wiederherstellung.'
+                : 'Low risk. Diagnostic logs will be permanently lost. No recovery.') +
+              '\n\n' +
+              rows.map((r) => r.path).join('\n')
+        })
+        if (result.response === 1) {
+          entries?.forEach((entry) => DatabaseService.getInstance().saveQuarantine(entry))
+          await request('clean', { ids: arg, entries, mode: op })
+        }
+      } else throw Error('Invalid operation')
+    } finally {
+      locked = false
+      if (state.progress !== undefined) state = {}
+      if (op !== 'location' && op !== 'destination') notify()
+    }
+  })
+}

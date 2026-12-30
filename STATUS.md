@@ -2,6 +2,10 @@
 
 Übergabe für den nächsten Agenten (Codex). Verbindliche Regeln stehen in [CLAUDE.md](CLAUDE.md) und [AGENT_GUIDE.md](AGENT_GUIDE.md) (Abschnitt 2 „Tabus“). Diese Datei fasst den Stand zusammen und nennt, was offen ist.
 
+## Update 2.9.0 · 2026-12-30
+
+Neue Speicherbereiche im Cleanup Center. Implementierungsstand, Prüfgrenzen und nächste Schritte stehen in [docs/storage.md](docs/storage.md). Der folgende Bestandsbericht beschreibt 2.8.2.
+
 ## 1. Zweck
 
 M-Toolbox ist eine Windows-11-Desktop-App (Electron) für Wartung, Diagnose, Reparatur und Optimierung. Alles läuft lokal über Bordmittel: PowerShell, WMI/CIM, ACPI, winget, pnputil, powercfg, Registry (nur HKCU).

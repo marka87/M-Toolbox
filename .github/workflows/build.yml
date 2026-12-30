@@ -29,6 +29,9 @@ jobs:
       - name: Type check
         run: npm run typecheck
 
+      - name: Test storage worker and Windows file safeguards
+        run: node --test tests/storage.test.mjs
+
       - name: Build renderer and Electron bundles
         run: npm run build:renderer
 

@@ -37,6 +37,7 @@ export const IPC_CHANNELS = {
     HISTORY: 'reinstall:history',
     PROGRESS_EVENT: 'reinstall:progress-event',
   },
+  STORAGE: { REQUEST: 'storage:request', CHANGE: 'storage:change' },
   CLEANUP: {
     SCAN: 'cleanup:scan',
     CLEAN: 'cleanup:clean',

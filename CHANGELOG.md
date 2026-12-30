@@ -2,6 +2,18 @@
 
 Alle wichtigen Änderungen an M-Toolbox werden hier dokumentiert. Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1.1.0/) und Semantic Versioning.
 
+## [2.9.0] - 2026-12-30
+
+### Hinzugefügt
+
+- Speicheranalyse mit Ordnerbaum, logischer und belegter Größe, Hardlink-Erkennung, Dateitypen und optionalem Inhaltsvergleich für Medien und PDFs.
+- Lokale Tiefenanalyse mit Anwendungsinventar und Regeln für Entwicklung, KI und Windows. Manuelle Verlagerung mit Zielprüfung und lokaler Speicherverlauf.
+- Bestätigte Einzel- und Stapelbereinigung alter npm-Diagnoseprotokolle mit optionaler Quarantäne auf demselben Laufwerk.
+
+### Geändert
+
+- Bereinigungskategorien starten ohne Vorauswahl. Der Bestätigungsdialog zeigt die betroffenen Kategorien und Verzeichnisse. Zusätzliche Prüfungen für Links und sensible Dateien im rekursiven Dateidurchlauf.
+
 ## [2.8.2] - 2026-12-14
 
 ### Sicherheit

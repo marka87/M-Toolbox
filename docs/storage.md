@@ -1,0 +1,29 @@
+# Speicherverwaltung ab 2.9.0
+
+## Verwendung
+
+Im Cleanup Center unter **Speicheranalyse** einen lokalen Ordner oder ein festes Laufwerk wählen. Der Pfeil öffnet den Zweig, der Ordnername wechselt in den Ordner. Ein Klick in die Zeile zeigt Pfad, Herkunft und Hinweise. Die Suche umfasst den ganzen Scan. Ein neuer Scan ersetzt die Ansicht, auch wenn nur ein Unterordner neu erfasst wird.
+
+**Tiefenanalyse** zeigt Regeltreffer und Wechsel der Zuordnung. Die lokale Tabelle in `storage-rules.cjs` (Version 1) enthält unter anderem Gradle, Android, Maven, npm, pnpm, Yarn, Electron, pip, Cargo, Rustup, NuGet, IDEs, Docker, WSL, Claude, Codex, ChatGPT, Ollama, LM Studio, Hugging Face und Windows-Systempfade. Die Einstufung ist ein Hinweis. Ein fehlender Registrierungseintrag belegt keine Deinstallation. Ein Deinstallationsprotokoll in einem App-Verzeichnis ohne erkennbare Zuordnung kann auf Reste hinweisen. Einstellungen, portable Programme und gemeinsam genutzte Komponenten können weiterhin benötigt werden.
+
+**Speicher verlagern** nennt erkannte Standardpfade, einzelne Umgebungsvariablen und Zielvorschläge. Einen leeren Zielordner wählen und Platz sowie Prozesshinweise prüfen. Der Vergleich nutzt die logische Größe. Bei übersprungenen Dateien ist sie unvollständig. Die App kopiert keine Daten und ändert keine Variablen. Für eine manuelle Migration den bisherigen Wert sichern, die Anwendung schließen, kopieren, Inhalte vergleichen und den Pfad über die jeweilige Anwendung ändern. Beim Test das Original behalten. Bei Fehlern den alten Wert wiederherstellen und die Anwendung neu starten. Ein laufender Prozess kann unerkannt bleiben.
+
+**Speicherverlauf** speichert pro Scan Wurzel, Zeit, Kapazität, freien Platz, Summen und bis zu 100 große Verzeichnisse und Anwendungsgruppen in der lokalen SQLite-Datenbank. Verglichen werden gemeinsame Einträge gleicher Wurzeln. Die App-Namen sind Schätzungen aus Pfaden und Inventar. Optional misst die laufende App alle 1, 6 oder 24 Stunden ausschließlich die Kapazität zuvor gescannter Laufwerke. Standardmäßig aus. Je Ereignisart bleiben 90 Einträge.
+
+## Bereinigen
+
+Nur alte npm-Debugprotokolle im Standardverzeichnis unter LOCALAPPDATA sind im neuen Modul auswählbar. Auswahl bis 100 Dateien. Vor dem Ausführen Pfade und Folgen im nativen Dialog prüfen. Die Anwendung prüft Pfad, Mindestalter von 30 Tagen, Dateikennung, Änderungszeit, Linkzahl, exklusiven Zugriff und npm-Kopfzeile. Laufende node- oder npm-Prozesse blockieren die Aktion. Der gemessene Unterschied des freien Platzes kann auch andere Schreibvorgänge enthalten.
+
+Quarantäne verschiebt diese Protokolle in einen selbst gewählten privaten Ordner desselben Laufwerks. Das gibt keinen Platz frei. Das SQLite-Manifest enthält beide Pfade und Dateimetadaten. Unter **Speicherverlauf** einzeln zurückholen oder endgültig löschen. Die Frist markiert Einträge zur Durchsicht. Es gibt keine automatische Löschung. Bei Unterbrechung beide Pfade prüfen. Existierende Ziele werden nicht überschrieben. Nach externer Änderung kann eine manuelle Wiederherstellung nötig sein.
+
+Die bisherige Kategorienbereinigung einschließlich Papierkorb und Windows Update bleibt separat. Ihre Vorschau ist kategoriebasiert und verwendet logische Größen. Für sie gelten die neue Einzeldateiprüfung, Quarantäne und Verlaufserfassung nicht. Nur bewusst ausgewählte Kategorien ausführen.
+
+## Technik und offene Punkte
+
+- Electron Main prüft IPC, öffnet native Dialoge und speichert Ergebnisse. Ein Worker hält den Scan im RAM und liefert Seiten zu 100 Einträgen. Windows PowerShell lädt den mitgelieferten C#-Code mit Add-Type. Kein zusätzlicher Compiler im Build. Einschränkungen durch Anwendungsrichtlinien sind möglich.
+- Win32-Verzeichnisabfragen und Metadatenhandles ohne Datenzugriff. Reparse Points, Offline- und Recall-Attribute werden übersprungen. Die Belegung stammt aus FileStandardInfo bzw. FileCompressionInfo. Hardlinks zählen physisch beim ersten Fund. Logische Größen zählen pro Name. NTFS-Metadaten, alternative Datenströme und nicht lesbare Einträge fehlen. Die Summe kann vom Laufwerksverbrauch abweichen.
+- Bei einer Million Einträgen endet die Analyse als Teilscan ohne Speicherung und Bereinigung. Tiefengrenze 512. Kein direktes MFT-Lesen oder Rust-Helfer. Vor einem Wechsel Bedarf, Speicherverbrauch und Laufzeit auf großen Volumes messen. MFT-Zugriff würde zusätzliche Berechtigungen und NTFS-spezifische Verarbeitung erfordern.
+- Inventar aus Uninstall, App Paths, Autostart, AppX, Prozessen, Diensten und Aufgaben. Quellen können unvollständig sein. Keine digitale Signaturprüfung oder verlässliche Erkennung veralteter Toolchains.
+- Optionaler SHA-256-Vergleich nach Größe für bis zu 50.000 Kandidaten in Standardordnern des Profils. Nur ausgewählte Bild-, Video-, Audioformate und PDF. Keine Löschaktion für Duplikate.
+- Offen bleiben verifizierte Kopie zwischen Laufwerken, automatische Migration mit Rücknahme, breitere Bereinigungsregeln, einheitliche Vorschau der Altaktionen und Tests mit echten Cloud-Platzhaltern, alternativen Shells, Skalierung und eingeschränkten Konten.
+- Tests mit `node --test tests/storage.test.mjs` unter Windows. Schreibtests ausschließlich in temporären Testordnern.

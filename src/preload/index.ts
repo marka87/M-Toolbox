@@ -83,6 +83,7 @@ export interface MToolboxAPI {
     history: () => Promise<Array<{ createdAt: string; status: string; details?: string }>>
     onProgress: (callback: (event: ReinstallProgress) => void) => () => void
   }
+  storage: import('../shared/storage').StorageAPI
   cleanup: {
     scan: () => Promise<CleanupScanResult>
     clean: (categoryIds: string[]) => Promise<CleanupResult>
@@ -231,6 +232,26 @@ const api: MToolboxAPI = {
       const listener = (_event: Electron.IpcRendererEvent, event: ReinstallProgress) => callback(event)
       ipcRenderer.on(IPC_CHANNELS.REINSTALL.PROGRESS_EVENT, listener)
       return () => ipcRenderer.removeListener(IPC_CHANNELS.REINSTALL.PROGRESS_EVENT, listener)
+    }
+  },
+  storage: {
+    duplicates: (_,de) => ipcRenderer.invoke(IPC_CHANNELS.STORAGE.REQUEST,'duplicates',undefined,de),
+    destination: id => ipcRenderer.invoke(IPC_CHANNELS.STORAGE.REQUEST, 'destination',id),
+    entries: () => ipcRenderer.invoke(IPC_CHANNELS.STORAGE.REQUEST, 'entries'),
+    quarantine: (ids,de) => ipcRenderer.invoke(IPC_CHANNELS.STORAGE.REQUEST, 'quarantine', ids,de),
+    recover: (id,restore,de) => ipcRenderer.invoke(IPC_CHANNELS.STORAGE.REQUEST, 'recover', {id,restore},de),
+    state: () => ipcRenderer.invoke(IPC_CHANNELS.STORAGE.REQUEST, 'state'),
+    scan: folder => ipcRenderer.invoke(IPC_CHANNELS.STORAGE.REQUEST, 'scan', folder),
+    cancel: () => ipcRenderer.invoke(IPC_CHANNELS.STORAGE.REQUEST, 'cancel'),
+    query: q => ipcRenderer.invoke(IPC_CHANNELS.STORAGE.REQUEST, 'query', q),
+    location: id => ipcRenderer.invoke(IPC_CHANNELS.STORAGE.REQUEST, 'location', id),
+    interval: hours => ipcRenderer.invoke(IPC_CHANNELS.STORAGE.REQUEST, 'interval',hours),
+    history: () => ipcRenderer.invoke(IPC_CHANNELS.STORAGE.REQUEST, 'history'),
+    clean: (ids,de) => ipcRenderer.invoke(IPC_CHANNELS.STORAGE.REQUEST, 'clean', ids, de),
+    onChange: fn => {
+      const listener = (_:Electron.IpcRendererEvent, state:import('../shared/storage').StorageState) => fn(state)
+      ipcRenderer.on(IPC_CHANNELS.STORAGE.CHANGE,listener)
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.STORAGE.CHANGE,listener)
     }
   },
   cleanup: {
