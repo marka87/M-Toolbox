@@ -6,9 +6,19 @@ Im Cleanup Center unter **Speicheranalyse** einen lokalen Ordner oder ein festes
 
 **Tiefenanalyse** zeigt Regeltreffer und Wechsel der Zuordnung. Die lokale Tabelle in `storage-rules.cjs` (Version 1) enthält unter anderem Gradle, Android, Maven, npm, pnpm, Yarn, Electron, pip, Cargo, Rustup, NuGet, IDEs, Docker, WSL, Claude, Codex, ChatGPT, Ollama, LM Studio, Hugging Face und Windows-Systempfade. Die Einstufung ist ein Hinweis. Ein fehlender Registrierungseintrag belegt keine Deinstallation. Ein Deinstallationsprotokoll in einem App-Verzeichnis ohne erkennbare Zuordnung kann auf Reste hinweisen. Einstellungen, portable Programme und gemeinsam genutzte Komponenten können weiterhin benötigt werden.
 
-**Speicher verlagern** nennt erkannte Standardpfade, einzelne Umgebungsvariablen und Zielvorschläge. Einen leeren Zielordner wählen und Platz sowie Prozesshinweise prüfen. Der Vergleich nutzt die logische Größe. Bei übersprungenen Dateien ist sie unvollständig. Die App kopiert keine Daten und ändert keine Variablen. Für eine manuelle Migration den bisherigen Wert sichern, die Anwendung schließen, kopieren, Inhalte vergleichen und den Pfad über die jeweilige Anwendung ändern. Beim Test das Original behalten. Bei Fehlern den alten Wert wiederherstellen und die Anwendung neu starten. Ein laufender Prozess kann unerkannt bleiben.
+**Speicher verlagern** nennt erkannte Standardpfade, einzelne Umgebungsvariablen und Zielvorschläge. Einen leeren Zielordner wählen und Platz sowie Prozesshinweise prüfen. Der Vergleich nutzt die logische Größe. Bei übersprungenen Dateien ist sie unvollständig. Für den pip-Standardcache ist eine automatische Umstellung möglich. Alle übrigen Anwendungen werden manuell verlagert. Für eine manuelle Migration den bisherigen Wert sichern, die Anwendung schließen, kopieren, Inhalte vergleichen und den Pfad über die jeweilige Anwendung ändern. Beim Test das Original behalten. Bei Fehlern den alten Wert wiederherstellen und die Anwendung neu starten. Ein laufender Prozess kann unerkannt bleiben.
 
 **Speicherverlauf** speichert pro Scan Wurzel, Zeit, Kapazität, freien Platz, Summen und bis zu 100 große Verzeichnisse und Anwendungsgruppen in der lokalen SQLite-Datenbank. Verglichen werden gemeinsame Einträge gleicher Wurzeln. Die App-Namen sind Schätzungen aus Pfaden und Inventar. Optional misst die laufende App alle 1, 6 oder 24 Stunden ausschließlich die Kapazität zuvor gescannter Laufwerke. Standardmäßig aus. Je Ereignisart bleiben 90 Einträge.
+
+## pip-Cache automatisch verlagern
+
+1. Im Cleanup Center unter **Speicher verlagern** den Ordner `%LOCALAPPDATA%\pip\Cache` oder sein übergeordnetes Verzeichnis scannen. Python und pip schließen.
+2. Die pip-Zeile auswählen und ein leeres, privates Verzeichnis auf einem lokalen NTFS-Laufwerk prüfen. Quelle, Ziel und Größe kontrollieren. Die Aktion **pip-Cache kopieren und umstellen** bestätigen.
+3. Der Worker kopiert ohne Überschreiben und vergleicht Dateiliste, Größe und SHA-256. Bei Erfolg setzt er die bislang unbelegte Benutzervariable `PIP_CACHE_DIR`. Eine bestehende abweichende Einstellung wird nicht ersetzt. Neue Terminals und IDEs öffnen und mit `python -m pip cache dir` prüfen. Virtuelle Umgebungen oder Kommandozeilenoptionen können andere Pfade verwenden.
+4. Zum Freigeben des alten Platzes die Dateiliste im selben Bereich prüfen und separat bestätigen. Nur erkannte HTTP-Metadaten unter `http-v2` und zugehörige Nutzdaten kommen infrage. Änderungen am geprüften Bestand können die Freigabe blockieren. Wheels und andere Dateien bleiben erhalten.
+5. **PIP_CACHE_DIR zurücksetzen** entfernt die von der App gesetzte Variable, solange sie noch auf das gleiche Ziel verweist. Beide Verzeichnisse bleiben erhalten. Bereits entfernte HTTP-Daten müssen gegebenenfalls neu heruntergeladen werden.
+
+Bei einem Abbruch können Teilkopien im Ziel verbleiben. Nach unterbrochener Freigabe beide Pfade prüfen. Die letzte Umstellung bleibt über SQLite auch nach einem Neustart erreichbar. Bei gesperrten Dateien, Links, nicht unterstützten Pfaden oder fremden Einträgen auf der obersten Cache-Ebene kann die Migration abgelehnt werden.
 
 ## Bereinigen
 
@@ -25,5 +35,5 @@ Die bisherige Kategorienbereinigung einschließlich Papierkorb und Windows Updat
 - Bei einer Million Einträgen endet die Analyse als Teilscan ohne Speicherung und Bereinigung. Tiefengrenze 512. Kein direktes MFT-Lesen oder Rust-Helfer. Vor einem Wechsel Bedarf, Speicherverbrauch und Laufzeit auf großen Volumes messen. MFT-Zugriff würde zusätzliche Berechtigungen und NTFS-spezifische Verarbeitung erfordern.
 - Inventar aus Uninstall, App Paths, Autostart, AppX, Prozessen, Diensten und Aufgaben. Quellen können unvollständig sein. Keine digitale Signaturprüfung oder verlässliche Erkennung veralteter Toolchains.
 - Optionaler SHA-256-Vergleich nach Größe für bis zu 50.000 Kandidaten in Standardordnern des Profils. Nur ausgewählte Bild-, Video-, Audioformate und PDF. Keine Löschaktion für Duplikate.
-- Offen bleiben automatische Migration mit Rücknahme, breitere Bereinigungsregeln, einheitliche Vorschau der Altaktionen und Tests mit echten Cloud-Platzhaltern, alternativen Shells, Skalierung und eingeschränkten Konten.
-- Tests mit `node --test tests/storage.test.mjs` unter Windows. Schreibtests ausschließlich in temporären Testordnern.
+- Offen bleiben automatische Migration weiterer Anwendungen, breitere Bereinigungsregeln, einheitliche Vorschau der Altaktionen und Tests mit echten Cloud-Platzhaltern, alternativen Shells, Skalierung und eingeschränkten Konten.
+- Tests mit `node --test tests/storage.test.mjs tests/pip-migration.test.mjs` unter Windows. Schreibtests ausschließlich in temporären Testordnern.

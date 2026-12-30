@@ -4,7 +4,14 @@ import { randomUUID } from 'node:crypto'
 import { Worker } from 'node:worker_threads'
 import path from 'node:path'
 import { IPC_CHANNELS } from '../../shared/channels'
-import type { StorageState, StorageRow, StorageQuery, QuarantineEntry } from '../../shared/storage'
+import type {
+  StorageState,
+  StorageRow,
+  StorageQuery,
+  QuarantineEntry,
+  PipPlan,
+  Destination
+} from '../../shared/storage'
 import { DatabaseService } from './database.service'
 
 const channel = IPC_CHANNELS.STORAGE
@@ -139,6 +146,112 @@ function schedule(hours: number) {
 function intervalHours() {
   return Number(DatabaseService.getInstance().getActivity('storage', 'interval', 1)[0]?.details) || 0
 }
+let reviewed: string | undefined
+let pipPreview: { row: number; folder: string } | undefined
+function lastPipPlan(): PipPlan | undefined {
+  const data = DatabaseService.getInstance().getActivity('storage', 'pip', 1)[0]?.details
+  return data ? JSON.parse(data) : undefined
+}
+function savePip(plan: PipPlan) {
+  DatabaseService.getInstance().logActivity(
+    'storage',
+    'pip',
+    ['pending', 'releasing'].includes(plan.status) ? 'warning' : 'success',
+    JSON.stringify(plan)
+  )
+}
+async function migratePip(win: BrowserWindow, mode: string, row: number, de: boolean) {
+  let plan = lastPipPlan()
+  let message: string, detail: string
+  if (mode === 'review' && plan?.status === 'active') {
+    reviewed = undefined
+    const paths = await request<string[]>('pip', { mode, plan })
+    reviewed = plan.signature
+    return paths
+  }
+  if (mode === 'copy') {
+    if (!pipPreview || pipPreview.row !== row || (plan && plan.status !== 'rolledBack'))
+      throw Error('changed')
+    const source = await request<StorageRow>('location', row)
+    plan = {
+      row,
+      source: source.path,
+      folder: pipPreview.folder,
+      files: source.files,
+      size: source.size,
+      status: 'pending',
+      signature: '',
+      eligible: 0,
+      reclaim: 0
+    }
+    message = de
+      ? 'pip-Cache kopieren und PIP_CACHE_DIR für dein Benutzerkonto setzen?'
+      : 'Copy pip cache and set PIP_CACHE_DIR for your user account?'
+    detail = de
+      ? 'Die Originale bleiben erhalten. Neue Terminals nutzen den Zielordner. Über „Zurücksetzen“ lässt sich die Variable entfernen.'
+      : 'Originals are retained. New terminals use the destination. Roll back to remove the variable.'
+  } else if (mode === 'rollback' && plan && plan.status !== 'rolledBack') {
+    message = de ? 'PIP_CACHE_DIR entfernen?' : 'Remove PIP_CACHE_DIR?'
+    detail = de
+      ? 'pip verwendet wieder die bisherige Konfiguration. Beide Ordner bleiben erhalten. Freigegebene Downloads können erneut nötig sein.'
+      : 'pip returns to the previous configuration. Both directories remain. Removed downloads may need to be fetched again.'
+  } else if (
+    mode === 'release' &&
+    plan?.status === 'active' &&
+    plan.eligible > 0 &&
+    reviewed === plan.signature
+  ) {
+    message = de
+      ? 'Verifizierte HTTP-Cachedateien am alten Speicherort endgültig löschen?'
+      : 'Permanently remove verified HTTP cache files at the old location?'
+    detail =
+      (de
+        ? 'Nur http-v2 im Quellordner. Kein Papierkorb. Ein Rollback stellt die Pfadeinstellung wieder her.'
+        : 'Source http-v2 only. No Recycle Bin. Rollback restores the path setting.') +
+      '\n' +
+      plan.eligible +
+      ' × http-v2 · ≤ ' +
+      plan.reclaim +
+      ' B'
+  } else throw Error('changed')
+  const answer = await dialog.showMessageBox(win, {
+    type: 'warning',
+    message,
+    detail:
+      plan.source +
+      ' → ' +
+      plan.folder +
+      '\n' +
+      (mode === 'release' ? plan.eligible : plan.files) +
+      ' ' +
+      (de ? 'Dateien' : 'files') +
+      ' · ' +
+      (mode === 'release' ? plan.reclaim : plan.size) +
+      ' B\n\n' +
+      detail,
+    buttons: [
+      de ? 'Abbrechen' : 'Cancel',
+      mode === 'release' ? (de ? 'Endgültig löschen' : 'Delete permanently') : de ? 'Bestätigen' : 'Confirm'
+    ],
+    defaultId: 0,
+    cancelId: 0
+  })
+  if (answer.response !== 1) return
+  pipPreview = undefined
+  reviewed = undefined
+  if (mode === 'copy') {
+    const verified = await request<Pick<PipPlan, 'signature' | 'eligible' | 'reclaim'>>('pip', { mode, plan })
+    plan = { ...plan, ...verified }
+    // Keep rollback available if the app stops between setting the variable and logging success.
+    savePip(plan)
+    await request('pip', { mode: 'verify', plan })
+    savePip({ ...plan, status: 'active' })
+  } else {
+    if (mode === 'release') savePip({ ...plan, status: 'releasing' })
+    await request('pip', { mode, plan })
+    savePip({ ...plan, status: mode === 'rollback' ? 'rolledBack' : 'released' })
+  }
+}
 let owner = -1
 export function registerStorage(win: BrowserWindow) {
   owner = win.webContents.id
@@ -154,6 +267,7 @@ export function registerStorage(win: BrowserWindow) {
   ipcMain.handle(channel.REQUEST, async (e, op: string, arg: unknown, de: boolean) => {
     if (e.sender.id !== owner || e.senderFrame !== e.sender.mainFrame) throw Error('Forbidden')
     if (op === 'state') return state
+    if (op === 'pipPlan') return lastPipPlan()
     if (op === 'cancel') {
       worker?.postMessage({ action: 'cancel' })
       return
@@ -199,7 +313,11 @@ export function registerStorage(win: BrowserWindow) {
     }
     locked = true
     try {
-      if (op === 'duplicates') {
+      if (op === 'pip') {
+        const { mode, row } = arg as { mode: string; row: number }
+        if (!Number.isInteger(row) || typeof de !== 'boolean') throw Error('Invalid request')
+        return await migratePip(win, mode, row, de)
+      } else if (op === 'duplicates') {
         const answer = await dialog.showMessageBox(win, {
           type: 'question',
           buttons: de ? ['Abbrechen', 'Vergleichen'] : ['Cancel', 'Compare'],
@@ -215,7 +333,13 @@ export function registerStorage(win: BrowserWindow) {
         if (answer.response === 1) return await request('duplicates', null)
       } else if (op === 'destination' && Number.isInteger(arg)) {
         const choice = await dialog.showOpenDialog(win, { properties: ['openDirectory'] })
-        if (!choice.canceled) return await request('destination', { id: arg, folder: choice.filePaths[0] })
+        pipPreview = undefined
+        if (!choice.canceled) {
+          const check = await request<Destination>('destination', { id: arg, folder: choice.filePaths[0] })
+          if (check.pip && !check.occupied && !check.running.length)
+            pipPreview = { row: Number(arg), folder: check.folder }
+          return check
+        }
       } else if (op === 'location') {
         const row = await request<StorageRow>('location', arg)
         shell.showItemInFolder(row.path)
@@ -232,6 +356,7 @@ export function registerStorage(win: BrowserWindow) {
         }
         if (!/^[a-z]:\\/i.test(root) || path.normalize(root) !== root || /[:\r\n\t]/.test(root.slice(2)))
           throw Error('Invalid path')
+        pipPreview = undefined
         await request('scan', root)
       } else if (op === 'recover') {
         const { id, restore } = arg as { id: string; restore: boolean }

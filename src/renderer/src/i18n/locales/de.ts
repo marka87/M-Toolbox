@@ -377,6 +377,18 @@ export const de = {
     consoleEmpty: 'Keine aktuellen Ausgaben vorhanden.'
   },
   storage: {
+    pipIntro: 'Für den pip-Standardcache ein leeres NTFS-Ziel prüfen und die automatische Kopie bestätigen.',
+    pipCopy: 'pip-Cache kopieren und umstellen',
+    pipUndo: 'PIP_CACHE_DIR zurücksetzen',
+    pipProgress: 'pip-Cache wird bearbeitet',
+    pipActive: 'Kopie geprüft und Benutzerpfad gesetzt. Originale vorhanden.',
+    pipReset: 'Benutzerpfad zurückgesetzt. Zielkopie bleibt erhalten.',
+    pipReleased: 'HTTP-Cache am alten Speicherort freigegeben',
+    pipPending: 'Vorgang unvollständig. Beide Pfade prüfen und bei Bedarf zurücksetzen.',
+    pipRelease: 'Alten HTTP-Cache freigeben',
+    pipRestart: 'Terminals und IDEs neu starten. Mit python -m pip cache dir den Pfad prüfen. Ein Reset ändert nur die Einstellung.',
+    pipFiles: 'Kopie oder Vergleich fehlgeschlagen. Beide Ordner auf Änderungen, Links oder Teilkopien prüfen.',
+    pipChanged: 'Pfad oder Einstellung geändert. Bestehende pip-Konfiguration prüfen und neu scannen.',
     nodeActive: 'Übersprungen, weil Node.js oder npm läuft. Nach Abschluss erneut versuchen.',
     duplicates: 'Duplikate suchen',
     match: 'Gleiche Nummer = identischer SHA-256-Inhalt. Nur Medien und PDFs in Standardordnern.',

@@ -2,6 +2,13 @@
 
 Alle wichtigen Änderungen an M-Toolbox werden hier dokumentiert. Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1.1.0/) und Semantic Versioning.
 
+## [2.9.2] - 2026-12-30
+
+### Hinzugefügt
+
+- Automatische Verlagerung des pip-Standardcaches auf ein leeres lokales NTFS-Ziel mit SHA-256-Prüfung, separater Bestätigung und Rücksetzen von PIP_CACHE_DIR.
+- Einzeldateivorschau und erneuter Abgleich vor der optionalen Freigabe alter HTTP-Cachedateien. Lokal gebaute Wheels bleiben erhalten.
+
 ## [2.9.1] - 2026-12-30
 
 ### Hinzugefügt

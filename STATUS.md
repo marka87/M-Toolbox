@@ -2,6 +2,10 @@
 
 Übergabe für den nächsten Agenten (Codex). Verbindliche Regeln stehen in [CLAUDE.md](CLAUDE.md) und [AGENT_GUIDE.md](AGENT_GUIDE.md) (Abschnitt 2 „Tabus“). Diese Datei fasst den Stand zusammen und nennt, was offen ist.
 
+## Update 2.9.2 · 2026-12-30
+
+Automatische Verlagerung für den pip-Standardcache mit Rücksetzen der Benutzerumgebung. Die übrigen Anwendungen bleiben in der manuellen Zielprüfung. Details in [docs/storage.md](docs/storage.md).
+
 ## Update 2.9.1 · 2026-12-30
 
 Die Quarantäne für npm-Protokolle unterstützt jetzt Kopien zwischen lokalen NTFS-Laufwerken mit SHA-256-Prüfung.

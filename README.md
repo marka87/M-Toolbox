@@ -18,7 +18,7 @@ M-Toolbox bündelt native Windows-Werkzeuge, PowerShell, Winget und eine moderne
 - **Backup & Migration** – Vollständige Systemmigration & Reinstall-Archiv (`.mtoolbox`), Winget-Pakete, Registry, App-Daten, Browser-Profile und Wiederherstellungs-Assistent.
 - **Batterie-Manager** – Laptop-Akku-Management, Echtzeit-Watt-Überwachung (Entlade-/Laderate in W), Zellspannung, Kapazitäts- und Verschleißgradanalyse (Wh / mWh), interaktiver HTML-Akkubericht, Windows-Energieschemas und Direktlink zum Windows-Energiemodus.
 - **Desktop Mini-HUD Widget** – Schwebendes, transparentes 2×2 Desktop-Overlay für CPU, RAM, GPU und Akku (inkl. Entlade-Wattage), Always-on-Top und Drag & Drop.
-- **[Speicheranalyse](docs/storage.md)** – Ordnerbaum, Größenvergleich, lokale App-Zuordnung, Speicherverlauf, Zielprüfung und Quarantäne für alte npm-Protokolle.
+- **[Speicheranalyse](docs/storage.md)** – Ordnerbaum, Größenvergleich, lokale App-Zuordnung, Speicherverlauf, automatische pip-Cache-Verlagerung, Zielprüfung und Quarantäne für alte npm-Protokolle.
 - **Cleanup Center & Bloatware-Entfernung** – Temporäre Dateien, Windows Update Cache Bereinigung mit UAC-Dienststeuerung, Browser-Caches, Crash Dumps und integrierte **Windows Bloatware-Erkennung & Deinstallation** mit Sicherheitsbewertung (Ampelsystem).
 - **Repair Center** – SFC, DISM RestoreHealth, Windows-Update-Reset, Netzwerk (DNS, Winsock, IP), Druckwarteschlange, Explorer, Windows Search und Microsoft Store.
 - **Tweaks** – Explorer-, Taskleisten-, Datenschutz-, Gaming- und System-Anpassungen, jeweils einzeln schaltbar und rückgängig zu machen.

@@ -6,7 +6,7 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
-public static class Storage {
+public static partial class Storage {
     const uint Skip = 0x400 | 0x1000 | 0x40000 | 0x400000;
     const uint OpenMetadata = 0x02000000 | 0x00200000 | 0x00100000;
     [StructLayout(LayoutKind.Sequential)]

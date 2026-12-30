@@ -4,7 +4,8 @@
 
 - [x] Lokale Analyse, Tiefenanalyse, Verlaufsvergleich und manuelle Verlagerungsplanung ([Umfang](docs/storage.md))
 - [x] Verifizierte Quarantäne für npm-Protokolle zwischen lokalen NTFS-Laufwerken
-- [ ] Automatische Migration von Anwendungsdaten mit Rollback
+- [x] Automatische Verlagerung des pip-Standardcaches mit Rücksetzen der Pfadeinstellung
+- [ ] Verlagerung weiterer Anwendungen mit Rollback
 - [ ] Vollständige Scanergebnisse oberhalb der Speichergrenze und einheitliche Einzeldateivorschau für die bisherigen Kategorien
 
 ## Completed

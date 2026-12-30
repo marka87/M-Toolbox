@@ -379,6 +379,18 @@ export const en: TranslationDict = {
     consoleEmpty: 'No live output currently available.'
   },
   storage: {
+    pipIntro: 'For the default pip cache, check an empty NTFS destination and confirm automatic copying.',
+    pipCopy: 'Copy and switch pip cache',
+    pipUndo: 'Reset PIP_CACHE_DIR',
+    pipProgress: 'Processing pip cache',
+    pipActive: 'Copy verified and user path set. Originals retained.',
+    pipReset: 'User path reset. Destination copy retained.',
+    pipReleased: 'Old HTTP cache reclaimed',
+    pipPending: 'Incomplete operation. Check both paths and reset if needed.',
+    pipRelease: 'Reclaim old HTTP cache',
+    pipRestart: 'Restart terminals and IDEs. Check the path with python -m pip cache dir. Reset changes only the setting.',
+    pipFiles: 'Copy or verification failed. Check both folders for changes, links or partial copies.',
+    pipChanged: 'Path or setting changed. Check existing pip configuration and rescan.',
     nodeActive: 'Skipped because Node.js or npm is running. Retry after it exits.',
     duplicates: 'Find duplicates',
     match: 'Matching numbers share a SHA-256 digest. Media and PDFs in standard folders only.',

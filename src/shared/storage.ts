@@ -74,7 +74,19 @@ export interface StoragePage {
   up: number
   bytes: number
 }
+export interface PipPlan {
+  row: number
+  source: string
+  folder: string
+  files: number
+  size: number
+  status: 'pending' | 'active' | 'releasing' | 'released' | 'rolledBack'
+  signature: string
+  eligible: number
+  reclaim: number
+}
 export interface StorageState {
+  migration?: string
   hashing?: number
   summary?: Snapshot
   progress?: number
@@ -97,8 +109,15 @@ export interface Destination {
   free: number
   occupied: boolean
   running: string[]
+  pip?: boolean
 }
 export interface StorageAPI {
+  pipPlan: () => Promise<PipPlan | undefined>
+  pip: (
+    mode: 'copy' | 'review' | 'release' | 'rollback',
+    row: number,
+    de: boolean
+  ) => Promise<string[] | undefined>
   duplicates: (arg: undefined, de: boolean) => Promise<{ failed: number; group: number } | undefined>
   destination: (id: number) => Promise<Destination | undefined>
   quarantine: (ids: number[], de: boolean) => Promise<void>

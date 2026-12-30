@@ -4,7 +4,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const readline = require('node:readline')
 const { catalog, normalize, eligible, classify, version } = require('./storage-rules.cjs')
-const rules = catalog()
+let rules = catalog()
 const send = (data) => parentPort.postMessage(data)
 let limited = false
 let child,
@@ -358,10 +358,109 @@ async function destination({ id, folder }) {
   }
   return {
     folder,
+    pip:
+      !limited &&
+      r.files > 0 &&
+      r.tool === 'PIP_CACHE_DIR' &&
+      normalize(r.path) === normalize(pipSource) &&
+      allowedTarget(folder),
     free: Number(free),
     occupied: Number(count) !== 0,
     running: processes.filter((p) => apps[r.app]?.includes(p.toLowerCase()))
   }
+}
+const pipSource = path.join(process.env.LOCALAPPDATA || '', 'pip', 'Cache')
+const pipCode = native + '\n' + fs.readFileSync(path.join(__dirname, 'PipCache.cs'), 'utf8')
+const pipScript = fs.readFileSync(path.join(__dirname, 'PipMigration.ps1'), 'utf8')
+function allowedTarget(folder) {
+  if (
+    typeof folder !== 'string' ||
+    !/^[A-Za-z]:\\[^\\]/.test(folder) ||
+    /[%\r\n\t:]/.test(folder.slice(2)) ||
+    path.normalize(folder) !== folder ||
+    folder.length > 230 ||
+    folder.split('\\').some((part) => /[ .]$/.test(part))
+  )
+    return false
+  const key = normalize(folder)
+  const blocked = [
+    pipSource,
+    process.env.SystemRoot,
+    process.env.ProgramFiles,
+    process.env['ProgramFiles(x86)'],
+    process.env.ProgramData
+  ]
+  return !blocked.some(
+    (p) =>
+      p &&
+      (normalize(p) === key || key.startsWith(normalize(p) + '\\') || normalize(p).startsWith(key + '\\'))
+  )
+}
+async function pip({ mode, plan }) {
+  if (
+    !['copy', 'verify', 'review', 'release', 'rollback'].includes(mode) ||
+    normalize(plan.source) !== normalize(pipSource) ||
+    !allowedTarget(plan.folder)
+  )
+    throw Error('changed')
+  if (mode === 'copy') {
+    const row = rows[plan.row]
+    if (
+      !ready ||
+      limited ||
+      !row?.dir ||
+      row.tool !== 'PIP_CACHE_DIR' ||
+      row.path !== plan.source ||
+      !row.files ||
+      row.files !== plan.files ||
+      row.size !== plan.size
+    )
+      throw Error('changed')
+    const check = await destination({ id: plan.row, folder: plan.folder })
+    if (check.occupied || check.free < row.size) throw Error('files')
+    if (check.running.length) throw Error('active')
+  }
+  if (['release', 'verify', 'review'].includes(mode) && !/^[a-zA-Z0-9+/]{43}=$/.test(plan.signature))
+    throw Error('changed')
+  const paths = []
+  let result,
+    failure,
+    switched = false
+  send({ migration: mode, progress: 0 })
+  await run(
+    compile + pipScript,
+    {
+      MT_CODE: pipCode,
+      MT_SOURCE: pipSource,
+      MT_TARGET: plan.folder,
+      MT_MODE: mode,
+      MT_HASH: plan.signature || '',
+      MT_COUNT: String(plan.files),
+      MT_BYTES: String(plan.size)
+    },
+    (line) => {
+      const [event, value, count, bytes] = line.split('|')
+      if (event === 'path') paths.push(value)
+      if (event === 'failed') failure = value
+      if (event === 'progress') send({ migration: mode, progress: Number(value) })
+      if (event === 'verified') result = { signature: value, eligible: Number(count), reclaim: Number(bytes) }
+      if (event === 'active-setting' || event === 'rollback') switched = true
+    }
+  )
+  if (failure) throw Error(failure)
+  if (mode !== 'rollback' && !result) throw Error('files')
+  if (mode === 'verify' || mode === 'rollback') {
+    if (!switched) throw Error('setting')
+    if (mode === 'verify') process.env.PIP_CACHE_DIR = plan.folder
+    else delete process.env.PIP_CACHE_DIR
+    rules = catalog()
+  }
+  if (mode === 'review') {
+    if (paths.length !== plan.eligible || result.eligible !== plan.eligible) throw Error('changed')
+    return paths
+  }
+  if (mode !== 'copy') ready = false
+  return result
 }
 function preview(ids) {
   if (!ready || !Array.isArray(ids) || !ids.length || ids.length > 100) throw Error('Invalid selection')
@@ -491,6 +590,9 @@ parentPort.on('message', async ({ id, action, data }) => {
         break
       case 'destination':
         result = await destination(data)
+        break
+      case 'pip':
+        result = await pip(data)
         break
       case 'preview':
         result = preview(data)
