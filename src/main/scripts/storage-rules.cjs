@@ -1,5 +1,5 @@
 const path = require('node:path').win32
-const version = 1
+const version = 2
 const expand = (pattern, env = process.env) =>
   pattern.replace(/%([^%]+)%/g, (_, key) => env[key] || '%' + key + '%')
 const normalize = (p) => p.replace(/\\+$/, '').toLowerCase()
@@ -37,16 +37,29 @@ const rules = [
   ['%LOCALAPPDATA%\\JetBrains', 'JetBrains', 'app'],
   ['%LOCALAPPDATA%\\Docker', 'Docker', 'disk', 'docker system df'],
   ['%LOCALAPPDATA%\\wsl', 'WSL', 'disk', 'wsl --list --verbose'],
-  ['%USERPROFILE%\\.codex', 'Codex', 'app'],
-  ['%USERPROFILE%\\.claude', 'Claude Code', 'app'],
+  ['%USERPROFILE%\\.codex', 'Codex', 'app', 'CODEX_HOME'],
+  ['%APPDATA%\\Codex', 'Codex', 'app'],
+  ['%LOCALAPPDATA%\\Packages\\OpenAI.Codex_2p2nqsd0c76g0', 'Codex', 'app'],
+  ['%LOCALAPPDATA%\\Packages\\Claude_pzs8sxrjxfjjc', 'Claude Desktop', 'app'],
+  ['%LOCALAPPDATA%\\Claude-Data', 'Claude Desktop', 'app'],
+  ['%LOCALAPPDATA%\\Claude', 'Claude Desktop', 'app'],
+  ['%USERPROFILE%\\.claude.json', 'Claude Code', 'protected'],
+  ['%USERPROFILE%\\.claude', 'Claude Code', 'app', 'CLAUDE_CONFIG_DIR'],
   ['%APPDATA%\\Claude', 'Claude Desktop', 'app'],
   ['%APPDATA%\\ChatGPT', 'ChatGPT', 'app'],
   ['%USERPROFILE%\\.lmstudio', 'LM Studio', 'app'],
+  ['%USERPROFILE%\\.lmstudio\\extensions', 'LM Studio', 'runtime'],
+  ['%USERPROFILE%\\.lmstudio\\apps', 'LM Studio', 'runtime'],
+  ['%USERPROFILE%\\.lmstudio\\bin', 'LM Studio', 'runtime'],
+  ['%APPDATA%\\LM Studio', 'LM Studio', 'app'],
+  ['%USERPROFILE%\\.cache\\lm-studio', 'LM Studio', 'app'],
+  ['%USERPROFILE%\\.ollama', 'Ollama', 'app'],
+  ['%LOCALAPPDATA%\\Ollama', 'Ollama', 'app'],
   ['%USERPROFILE%\\.lmstudio\\models', 'LM Studio', 'model', 'LM Studio', 'AI\\Models\\LMStudio'],
   ['%USERPROFILE%\\.cache\\lm-studio\\models', 'LM Studio', 'model', 'LM Studio', 'AI\\Models\\LMStudio'],
   ['%USERPROFILE%\\.ollama\\models', 'Ollama', 'model', 'OLLAMA_MODELS', 'AI\\Models\\Ollama'],
-  ['%USERPROFILE%\\.cache\\huggingface', 'Hugging Face', 'app', 'HF_HOME', 'AI\\HuggingFace'],
-  ['%USERPROFILE%\\.cache\\huggingface\\hub', 'Hugging Face', 'model'],
+  ['%USERPROFILE%\\.cache\\huggingface', 'Hugging Face', 'app', 'HF_HOME'],
+  ['%USERPROFILE%\\.cache\\huggingface\\hub', 'Hugging Face', 'model', 'HF_HUB_CACHE', 'AI\\HuggingFace'],
   ['%USERPROFILE%\\Downloads', '', 'user', 'shell:Downloads', 'Downloads'],
   ['%USERPROFILE%\\Documents', '', 'user'],
   ['%USERPROFILE%\\Desktop', '', 'user'],
@@ -86,7 +99,90 @@ function catalog(env = process.env) {
     if (override && /^[a-z]:\\/i.test(override))
       map.set(normalize(override), { app, kind, tool, target, pattern: tool })
   }
+  const home = env.HF_HOME || (env.XDG_CACHE_HOME && path.join(env.XDG_CACHE_HOME, 'huggingface'))
+  if (home && /^[a-z]:\\/i.test(home)) {
+    map.set(normalize(home), {
+      app: 'Hugging Face',
+      kind: 'app',
+      pattern: env.HF_HOME ? 'HF_HOME' : 'XDG_CACHE_HOME'
+    })
+    if (!env.HF_HUB_CACHE)
+      map.set(normalize(path.join(home, 'hub')), {
+        app: 'Hugging Face',
+        kind: 'model',
+        pattern: 'hub',
+        tool: 'HF_HUB_CACHE'
+      })
+  }
   return map
+}
+const aiApps = new Set([
+  'Codex',
+  'Claude Desktop',
+  'Claude Code',
+  'LM Studio',
+  'Hugging Face',
+  'Ollama',
+  'ChatGPT'
+])
+// The shortcut scans known locations in this profile only. Arbitrary environment overrides require a manual scan.
+function aiRoots(env = process.env) {
+  const profile = normalize(env.USERPROFILE)
+  const roots = []
+  for (const [pattern, app] of rules) {
+    if (!aiApps.has(app)) continue
+    const p = expand(pattern, env),
+      key = normalize(p)
+    if (
+      !key.startsWith(profile + '\\') ||
+      path.normalize(p) !== p ||
+      p.slice(2).includes(':') ||
+      roots.some((r) => key.startsWith(normalize(r) + '\\'))
+    )
+      continue
+    roots.push(p)
+  }
+  return roots
+}
+function aiKind(name, dir, parent) {
+  if (
+    /\.(vhdx?|vmdk|vdi|qcow2|img)$/.test(name) ||
+    /^(claude-code-vm|vm_bundles|claudevm\.bundle|\.?sandbox|virtualization)$/.test(name)
+  )
+    return 'disk'
+  if (
+    /^(auth\.json|credentials(\.json)?|\.credentials\.json|\.sandbox-secrets|token|stored_tokens|id_ed25519(\.pub)?|network|cookies|login data|secrets)$/.test(
+      name
+    )
+  )
+    return 'auth'
+  if (
+    /^(sessions|archived_sessions|history\.jsonl|conversations|chats|claude-code-sessions|local-agent-mode-sessions|side-session-notes|session storage|indexeddb|transcriptions|session_index\.jsonl)$/.test(
+      name
+    )
+  )
+    return 'chats'
+  if (
+    /^(settings(\.local)?\.json|config(\.toml|\.json)?|claude_desktop_config\.json|\.claude\.json|config-presets|preferences|local storage)$/.test(
+      name
+    )
+  )
+    return 'settings'
+  if (
+    /^(prompt-cache|parsed-documents-cache|projects|attachments|uploads|worktrees|file-history|scratch-workspaces|scratchpads|generated_images|visualizations|git-shadow|skills|plugins)$/.test(
+      name
+    )
+  )
+    return 'protected'
+  if (['auth', 'chats', 'settings', 'protected', 'disk', 'runtime'].includes(parent?.kind)) return parent.kind
+  if (
+    dir &&
+    /^(cache|code cache|gpucache|shadercache|dawngraphitecache|dawnwebgpucache|xet|grshadercache)$/.test(name)
+  )
+    return 'cache'
+  if (dir && /^(log|logs|crashpad|debug)$/.test(name)) return 'logs'
+  if (/\.(gguf|safetensors|onnx)$/.test(name)) return 'model'
+  return undefined
 }
 const logName = /^\d{4}-\d\d-\d\dT\d\d_\d\d_\d\d_\d{3}Z-debug-\d+\.log$/i
 function eligible(p, stamp, env = process.env) {
@@ -101,8 +197,14 @@ function eligible(p, stamp, env = process.env) {
 }
 function classify(p, dir, parent, exact, owner, markers = new Set()) {
   const name = path.basename(p).toLowerCase()
-  const app = owner?.app || exact?.app || parent?.app || ''
+  const app = exact?.app || (aiApps.has(parent?.app) ? parent.app : owner?.app || parent?.app || '')
   const hit = (kind, pattern, tool = '') => ({ kind, pattern, tool, app })
+  if (aiApps.has(app)) {
+    if (exact) return exact
+    const kind = aiKind(name, dir, parent)
+    if (kind) return hit(kind, kind === parent?.kind ? parent.pattern : name)
+    if (parent?.kind === 'model') return hit('model', parent.pattern)
+  }
   if (
     /^(\.git|\.ssh|\.env($|\.)|\.aws|credentials|auth\.json|sessions|conversations|projects|config(\.|$))|\.(db|sqlite3?|pfx|pem|jks|key|keystore)$/i.test(
       name
@@ -136,4 +238,4 @@ function classify(p, dir, parent, exact, owner, markers = new Set()) {
   if (app) return hit('app', parent?.pattern || app)
   return hit(parent?.kind === 'user' ? 'user' : 'unknown', '')
 }
-module.exports = { version, expand, normalize, catalog, eligible, classify }
+module.exports = { aiApps, aiRoots, version, expand, normalize, catalog, eligible, classify }

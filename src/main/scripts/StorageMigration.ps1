@@ -1,6 +1,9 @@
 $scope = 'User'
 $key = $env:MT_VARIABLE
 $processes = @{
+    OLLAMA_MODELS = '^ollama($|[ _.-])'
+    HF_HUB_CACHE = '^(py|pythonw?|hf|huggingface-cli|transformers)([0-9.]+)?$'
+    lmStudio = '^(LM Studio|lms|llmster|llama-server|lmstudio.*)$'
     PIP_CACHE_DIR = '^(py|pythonw?|pip)([0-9.]+)?$'
     GRADLE_USER_HOME = '^(javaw?|gradle|gradlew|studio64|idea64)$'
     CARGO_HOME = '^(cargo(-.*)?|rustup|rustc|rustdoc|rust-analyzer|clippy-driver)$'
@@ -33,12 +36,19 @@ function Set-Checked($expected,$next) {
 try {
     Assert-Idle
     if ($env:MT_MODE -eq 'check') { return }
+    if ($key -eq 'lmStudio') {
+        if ($env:MT_MODE -notin 'copy','verify') { throw 'changed' }
+        [Storage]::Migrate($key,$env:MT_SOURCE,$env:MT_TARGET,$env:MT_MODE,[int]$env:MT_COUNT,
+            [long]$env:MT_BYTES,$env:MT_HASH)
+        return
+    }
     $current = Read-Setting
     if ($env:MT_MODE -eq 'rollback') {
         if ($current) { Set-Checked $env:MT_TARGET $null }
         [Console]::WriteLine('rollback')
         return
     }
+    if ($key -eq 'HF_HUB_CACHE' -and ($env:HF_HOME -or $env:XDG_CACHE_HOME -or $env:HUGGINGFACE_HUB_CACHE -or $env:TRANSFORMERS_CACHE)) { throw 'changed' }
     if ($env:MT_MODE -in 'release','review') {
         if ($current -cne $env:MT_TARGET) { throw 'changed' }
     } elseif ($current -or [Environment]::GetEnvironmentVariable($key,'Process') -or

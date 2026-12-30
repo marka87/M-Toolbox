@@ -2,6 +2,13 @@
 
 Alle wichtigen Änderungen an M-Toolbox werden hier dokumentiert. Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1.1.0/) und Semantic Versioning.
 
+## [2.9.4] - 2026-12-30
+
+### Hinzugefügt
+
+- KI-Speicheranalyse mit Größen je Anwendung und Kennzeichnung von Modellen, Laufzeitkomponenten, Chats und virtuellen Datenträgern.
+- Geprüfte Modellkopien mit Fortschrittsanzeige für Ollama, Hugging Face und LM Studio. Bei Ollama und Hugging Face lässt sich die Pfadänderung zurücksetzen.
+
 ## [2.9.3] - 2026-12-30
 
 ### Hinzugefügt

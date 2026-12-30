@@ -236,6 +236,7 @@ const api: MToolboxAPI = {
   },
   storage: {
     duplicates: (_,de) => ipcRenderer.invoke(IPC_CHANNELS.STORAGE.REQUEST,'duplicates',undefined,de),
+    scanAI: () => ipcRenderer.invoke(IPC_CHANNELS.STORAGE.REQUEST,'ai'),
     migrations: () => ipcRenderer.invoke(IPC_CHANNELS.STORAGE.REQUEST,'migrations'),
     migrate: (variable,mode,row,de) => ipcRenderer.invoke(IPC_CHANNELS.STORAGE.REQUEST,'migrate',{variable,mode,row},de),
     destination: id => ipcRenderer.invoke(IPC_CHANNELS.STORAGE.REQUEST, 'destination',id),

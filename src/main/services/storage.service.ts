@@ -170,6 +170,9 @@ async function migrate(win: BrowserWindow, variable: MigrationKey, mode: string,
   if (typeof variable !== 'string' || !Object.hasOwn(migrationApps, variable)) throw Error('Invalid variable')
   let plan = lastMigration(variable)
   const app = migrationApps[variable]
+  if (variable === 'lmStudio' && mode !== 'copy') throw Error('changed')
+  if (['OLLAMA_MODELS', 'HF_HUB_CACHE'].includes(variable) && !['copy', 'rollback'].includes(mode))
+    throw Error('changed')
   let message: string, detail: string
   if (mode === 'review' && plan?.status === 'active') {
     reviewed = undefined
@@ -182,7 +185,7 @@ async function migrate(win: BrowserWindow, variable: MigrationKey, mode: string,
       !migrationPreview ||
       migrationPreview.variable !== variable ||
       migrationPreview.row !== row ||
-      (plan && plan.status !== 'rolledBack')
+      (plan && plan.status !== 'rolledBack' && variable !== 'lmStudio')
     )
       throw Error('changed')
     const source = await request<StorageRow>('location', row)
@@ -204,6 +207,20 @@ async function migrate(win: BrowserWindow, variable: MigrationKey, mode: string,
     detail = de
       ? 'Nur ein privates Ziel verwenden. Einstellungen, Zugangsdaten und Programme können enthalten sein. Originale und PATH bleiben erhalten. Neue Terminals und IDEs öffnen.'
       : 'Use a private destination. Settings, credentials and executable files may be included. Originals and PATH are retained. Restart terminals and IDEs.'
+    if (variable === 'lmStudio') {
+      message = de ? 'LM Studio-Modelle kopieren und prüfen?' : 'Copy and verify LM Studio models?'
+      detail = de
+        ? 'Der Originalordner bleibt erhalten. Wähle anschließend das geprüfte Ziel in LM Studio unter „My Models“.'
+        : 'Originals are retained. Select the verified destination in LM Studio under My Models.'
+    }
+    if (variable === 'HF_HUB_CACHE')
+      detail = de
+        ? 'Der Hub-Cache kann Modelle, Datensätze und Spaces enthalten. Die Originale und der Anmeldetoken im übergeordneten Ordner bleiben erhalten.'
+        : 'The Hub cache may contain models, datasets and Spaces. Originals and the login token in the parent folder are retained.'
+    if (variable === 'OLLAMA_MODELS')
+      detail = de
+        ? 'Ollama vollständig beenden und nach der Umstellung neu starten. Alle Originalmodelle bleiben erhalten.'
+        : 'Quit Ollama before switching and restart it afterwards. All original models are retained.'
     if (variable === 'CARGO_HOME')
       detail += de
         ? ' Cargo nutzt künftig den neuen bin-Ordner für Installationen. Den alten bin-Ordner behalten und PATH prüfen.'
@@ -264,9 +281,9 @@ async function migrate(win: BrowserWindow, variable: MigrationKey, mode: string,
     })
     plan = { ...plan, ...verified }
     // Keep rollback available if the app stops between setting the variable and logging success.
-    saveMigration(plan)
+    if (variable !== 'lmStudio') saveMigration(plan)
     await request('migrate', { mode: 'verify', plan })
-    saveMigration({ ...plan, status: 'active' })
+    saveMigration({ ...plan, status: variable === 'lmStudio' ? 'copied' : 'active' })
   } else {
     if (mode === 'release') saveMigration({ ...plan, status: 'releasing' })
     await request('migrate', { mode, plan })
@@ -365,6 +382,9 @@ export function registerStorage(win: BrowserWindow) {
       } else if (op === 'location') {
         const row = await request<StorageRow>('location', arg)
         shell.showItemInFolder(row.path)
+      } else if (op === 'ai') {
+        migrationPreview = undefined
+        await request('ai', null)
       } else if (op === 'scan') {
         let root: string
         if (arg === undefined) {

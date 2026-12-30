@@ -32,12 +32,26 @@ public static partial class Storage {
     }
 
     static readonly Dictionary<string,string[]> RootEntries=new Dictionary<string,string[]> {
+        {"OLLAMA_MODELS",new[]{"blobs","manifests","manifests-v2","metadata"}},
+        {"HF_HUB_CACHE",new[]{".locks","version.txt","version_diffusers_cache.txt"}},
+        {"lmStudio",new string[0]},
         {"PIP_CACHE_DIR",new[]{"http-v2","http","wheels","selfcheck"}},
         {"NPM_CONFIG_CACHE",new[]{"_cacache","_logs","_npx","_prebuilds","_libvips","_update-notifier-last-checked","node-sass","electron"}},
         {"GRADLE_USER_HOME",new[]{"caches","daemon","wrapper","native","workers","notifications","android","kotlin-profile","jdks","init.d","init.gradle","init.gradle.kts","gradle.properties",".tmp",".kotlin","kotlin","build-scan-data","vcs-1","enterprise","previous-build.bin","profiling","build-cache","configuration-cache"}},
         {"CARGO_HOME",new[]{"bin","registry","git","config","config.toml","credentials","credentials.toml",".crates.toml",".crates2.json",".global-cache",".package-cache",".package-cache-mutate",".rustc_info.json","env","env.fish"}},
         {"RUSTUP_HOME",new[]{"downloads","tmp","toolchains","update-hashes","settings.toml","overrides","version"}}
     };
+    static bool ModelStorage(string variable) {
+        return variable=="OLLAMA_MODELS" || variable=="HF_HUB_CACHE" || variable=="lmStudio";
+    }
+    static bool AllowedRoot(string variable,string name,bool directory) {
+        if(variable=="lmStudio")
+            return directory || System.Text.RegularExpressions.Regex.IsMatch(name,@"(?i)\.(gguf|safetensors|onnx)$");
+        if(variable=="HF_HUB_CACHE" && directory &&
+            System.Text.RegularExpressions.Regex.IsMatch(name,@"^(models|datasets|spaces)--.+")) return true;
+        if(variable=="OLLAMA_MODELS" && !directory) return false;
+        return Array.IndexOf(RootEntries[variable],name)>=0;
+    }
     static string Child(string dir,string name) { return dir==""?name:dir+"\\"+name; }
     static void CollectCache(string variable,string root,string relative,List<string> files,List<string> dirs,ref long size) {
         string dir=relative=="" ? root : Child(root,relative);
@@ -54,7 +68,10 @@ public static partial class Storage {
                 if(name=="." || name=="..") continue;
                 CheckName(name);
                 if((entry.attrs & Skip)!=0) throw new IOException("Redirected file");
-                if(relative=="" && Array.IndexOf(RootEntries[variable],name)<0)
+                if(ModelStorage(variable) && System.Text.RegularExpressions.Regex.IsMatch(name,
+                   @"(?i)^(\.git|\.ssh|\.env($|\.)|\.sandbox|credentials|token$|stored_tokens$|auth\.json$|sessions$|conversations$|id_ed25519|projects$)|\.(key|pem|pfx|db|sqlite3?|vhdx?|vmdk|vdi|qcow2|incomplete|partial|part)$|-partial(-[0-9]+)?$"))
+                    throw new IOException("Protected or incomplete model storage");
+                if(relative=="" && !AllowedRoot(variable,name,(entry.attrs & 16)!=0))
                     throw new IOException("Unknown home entry");
                 string key=Child(relative,name);
                 Info i;
@@ -111,6 +128,27 @@ public static partial class Storage {
         } finally { foreach(var h in handles) h.Dispose(); }
     }
 
+    // Hash the source during copying, then read back the destination through a separate handle.
+    static long processedBytes, lastReport;
+    static readonly byte[] digestBuffer=new byte[1048576];
+    static string StreamDigest(FileStream input,FileStream output) {
+        input.Position=0;
+        using(var sha=System.Security.Cryptography.SHA256.Create()) {
+            var buffer=digestBuffer;
+            int n;
+            while((n=input.Read(buffer,0,buffer.Length))>0) {
+                sha.TransformBlock(buffer,0,n,null,0);
+                if(output!=null) output.Write(buffer,0,n);
+                processedBytes+=n;
+                if(processedBytes-lastReport>=67108864) {
+                    Console.WriteLine("bytes|"+processedBytes);
+                    lastReport=processedBytes;
+                }
+            }
+            sha.TransformFinalBlock(buffer,0,0);
+            return Convert.ToBase64String(sha.Hash);
+        }
+    }
     static string CopyOrCompare(string source,string target,string key,bool copy,bool release,string expectedHash=null) {
         string digest=null;
         WithCacheFile(source,key,delegate(string from) {
@@ -122,13 +160,12 @@ public static partial class Storage {
                        !GetFileInformationByHandleEx(h,7,streams,4096) || (uint)streams[0]!=0)
                         throw new IOException("Unsupported cache file");
                     using(var input=new FileStream(h,FileAccess.Read)) {
-                        digest=Hash(input);
-                        if(copy) {
+                        if(!copy) digest=StreamDigest(input,null);
+                        else {
                             // CREATE_NEW and exclusive access. Multiple source links are copied independently.
                             using(var createdFile=CreateFile(@"\\?\"+to,0x40000000u,0,IntPtr.Zero,1,i.attrs & 0x23u,IntPtr.Zero))
                             using(var output=new FileStream(createdFile,FileAccess.Write)) {
-                                input.Position=0;
-                                input.CopyTo(output);
+                                digest=StreamDigest(input,output);
                                 output.Flush(true);
                                 long created=((long)i.createdHigh<<32)|i.createdLow;
                                 long accessed=((long)i.accessHigh<<32)|i.accessLow;
@@ -141,7 +178,7 @@ public static partial class Storage {
                         using(var d=Open(to,false,out dest,true)) {
                             if(dest.links!=1 || (dest.attrs & 16)!=0) throw new IOException();
                             using(var output=new FileStream(d,FileAccess.Read)) {
-                                if(output.Length!=input.Length || Hash(output)!=digest) throw new IOException("Cache mismatch");
+                                if(output.Length!=input.Length || StreamDigest(output,null)!=digest) throw new IOException("Cache mismatch");
                                 if(release) {
                                     if(expectedHash!=digest) throw new IOException("Cache changed");
                                     Discard(h);
@@ -219,7 +256,19 @@ public static partial class Storage {
     static string Hex(byte[] value) { return BitConverter.ToString(value).Replace("-","").ToLowerInvariant(); }
 
     public static void Migrate(string variable,string source,string target,string mode,int count,long expected,string signature) {
+        processedBytes=lastReport=0;
         if(!RootEntries.ContainsKey(variable)) throw new IOException();
+        if(ModelStorage(variable)) {
+            if(mode!="copy" && mode!="verify") throw new IOException("Read-only originals");
+            if(mode=="copy") WithParents(source,delegate {
+                Folder(source,delegate {
+                    var items=new List<string>();
+                    long bytes=0;
+                    CollectCache(variable,source,"",items,new List<string>(),ref bytes);
+                    if(items.Count!=count || bytes!=expected || count==0) throw new IOException("Model storage changed");
+                });
+            });
+        }
         if(variable!="PIP_CACHE_DIR" && mode=="copy") PrepareHome(target);
         CacheRoots(source,target,delegate {
             var files=new List<string>();

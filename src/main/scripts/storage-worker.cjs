@@ -4,7 +4,7 @@ const { spawn } = require('node:child_process')
 const fs = require('node:fs')
 const path = require('node:path')
 const readline = require('node:readline')
-const { catalog, normalize, eligible, classify, version } = require('./storage-rules.cjs')
+const { aiApps, aiRoots, catalog, normalize, eligible, classify, version } = require('./storage-rules.cjs')
 let rules = catalog()
 const send = (data) => parentPort.postMessage(data)
 let limited = false
@@ -81,7 +81,7 @@ function add(line) {
   if (!name) throw Error('Invalid metadata')
   const parent = rows[+pid],
     dir = d === '1'
-  const p = parent ? parent.path + (parent.path.endsWith('\\') ? '' : '\\') + name : name
+  const p = parent && !parent.virtual ? parent.path + (parent.path.endsWith('\\') ? '' : '\\') + name : name
   const lower = name.toLowerCase()
   if (parent) {
     if (/^(package\.json|\.git|cargo\.toml|pyvenv\.cfg|uninstall\.log|build\.gradle(\.kts)?)$/.test(lower)) {
@@ -94,7 +94,7 @@ function add(line) {
   rows.push({
     id: rows.length,
     parent: +pid,
-    name,
+    name: parent?.virtual ? path.basename(p) : name,
     path: p,
     dir,
     size: +size,
@@ -117,16 +117,46 @@ function summarize() {
       key = normalize(r.path)
     let owner = owners.get(key)
     if (r.dir) r.appRoot = appRoots.includes(key)
-    const exact = rules.get(key)
-    if (r.dir && /^(openai\.chatgpt|claude)_.+/i.test(r.name) && parent?.name.toLowerCase() === 'packages')
-      owner ??= { app: r.name.split('_')[0], source: 'Packages' }
+    if (r.virtual) continue
+    let exact = rules.get(key)
+    // Keep an application's context even when a nested directory is selected as the scan root.
+    if (!exact && !parent) {
+      let ancestor = path.dirname(key)
+      while (ancestor !== path.dirname(ancestor)) {
+        const rule = rules.get(ancestor)
+        if (aiApps.has(rule?.app)) {
+          let inherited = rule
+          let current = ancestor
+          for (const part of key.slice(ancestor.length + 1).split('\\')) {
+            current = path.join(current, part)
+            inherited = classify(current, true, inherited)
+          }
+          exact = inherited
+          break
+        }
+        ancestor = path.dirname(ancestor)
+      }
+    }
+    if (
+      r.dir &&
+      parent?.name.toLowerCase() === 'packages' &&
+      /^(openai\.(chatgpt|codex)|claude)_.+/i.test(r.name)
+    )
+      exact ??= {
+        app: /^claude/i.test(r.name) ? 'Claude Desktop' : /codex/i.test(r.name) ? 'Codex' : 'ChatGPT',
+        kind: 'app',
+        pattern: 'AppX'
+      }
     Object.assign(r, classify(r.path, r.dir, parent, exact, owner, r.markers))
     if (r.kind === 'leftover' && (!inventory || limited || r.executable || r.incomplete)) r.kind = 'unknown'
     if (r.dir && r.kind === 'build' && r.tool === 'cargo clean') {
       r.target = 'Development\\Builds'
       r.tool = 'CARGO_TARGET_DIR'
     }
-    r.evidence = owner ? [owner.source, owner.app, owner.publisher].filter(Boolean).join(' · ') : r.pattern
+    r.evidence =
+      owner && !aiApps.has(r.app)
+        ? [owner.source, owner.app, owner.publisher].filter(Boolean).join(' · ')
+        : r.pattern
     r.confidence = exact ? 'high' : owner || r.kind === 'protected' ? 'medium' : 'low'
     if (!limited && r.identity && !r.status && eligible(r.path, r.date)) {
       r.confidence = 'medium'
@@ -134,6 +164,12 @@ function summarize() {
       r.app = 'npm'
       r.evidence = 'npm-cache\\_logs · debug-*.log · >30 d'
     }
+    if (r.dir && aiApps.has(r.app) && !['protected', 'auth', 'settings', 'chats'].includes(r.kind)) {
+      if (parent?.tool === 'HF_HUB_CACHE' && /^(models|datasets|spaces)--/.test(r.name)) r.catalogItem = true
+      if (parent?.tool === 'LM Studio' || rows[parent?.parent]?.tool === 'LM Studio') r.catalogItem = true
+    }
+    if (!r.dir && r.kind === 'model' && aiApps.has(r.app) && /\.(gguf|safetensors|onnx)$/i.test(r.name))
+      r.catalogItem = true
     if (r.dir) continue
     const suffix = path.extname(r.name).toLowerCase() || '—'
     if (!ext.has(suffix)) ext.set(suffix, { name: suffix, size: 0, bytes: 0, files: 0, id: -1 })
@@ -156,7 +192,7 @@ function summarize() {
   const top = (m) => Object.fromEntries([...m].sort((a, b) => b[1] - a[1]).slice(0, 100))
   return { folders: top(folders.map((r) => [r.path, r.bytes])), apps: top(apps) }
 }
-async function scan(root) {
+async function scan(root, ai = false) {
   limited = false
   duplicates = []
   rows = []
@@ -165,25 +201,52 @@ async function scan(root) {
   skipped = 0
   ready = false
   send({ progress: 0 })
-  try {
-    await run(fs.readFileSync(path.join(__dirname, 'StorageInventory.ps1'), 'utf8'), {}, register, '', 30000)
-    inventory = owners.size > 0
-  } catch {
-    inventory = false
-  }
+  inventory = false
+  if (ai) {
+    rows.push({
+      id: 0,
+      parent: -1,
+      virtual: true,
+      path: root,
+      name: root,
+      kind: 'unknown',
+      dir: true,
+      files: 0,
+      dirs: 0,
+      bytes: 0,
+      size: 0
+    })
+  } else
+    try {
+      await run(
+        fs.readFileSync(path.join(__dirname, 'StorageInventory.ps1'), 'utf8'),
+        {},
+        register,
+        '',
+        30000
+      )
+      inventory = owners.size > 0
+    } catch {
+      inventory = false
+    }
   if (cancelled) throw Error('cancelled')
   try {
-    await run(compile + '[Storage]::Scan($env:MT_ROOT)', { MT_ROOT: root }, add)
+    if (ai) {
+      const roots = aiRoots()
+      if (!roots.length) throw Error('Profile unavailable')
+      await run(compile + '[Storage]::ScanGroup($env:MT_ROOTS)', { MT_ROOTS: roots.join('|') }, add)
+    } else await run(compile + '[Storage]::Scan($env:MT_ROOT)', { MT_ROOT: root }, add)
   } catch (e) {
     if (!limited || cancelled) throw e
   }
   if (!rows.length || !rows[0].dir) throw Error('Unavailable / reparse point')
   const summary = summarize()
-  const disk = fs.statfsSync(root)
+  const disk = fs.statfsSync(ai ? process.env.USERPROFILE : root)
   ready = true
   send({
     summary: {
       ...summary,
+      ai,
       limited,
       root,
       skipped,
@@ -209,12 +272,14 @@ function query({ view, folder, sort, reverse, search, offset, expanded = [] }) {
       : view === 'extensions'
         ? extensions.slice()
         : rows.filter((r) => {
+            if (r.virtual) return false
             if (!term && view === 'tree') return open.has(r.parent)
             if (view === 'files') return !r.dir
             if (view === 'folders') return r.dir && r.id !== 0
             if (view === 'move') return !!r.target && r.dir
             if (view === 'deep')
               return (
+                r.catalogItem ||
                 r.kind === 'candidate' ||
                 r.kind === 'leftover' ||
                 r.target ||
@@ -355,10 +420,10 @@ async function destination({ id, folder }) {
     pip: ['python', 'pip'],
     Cargo: ['cargo', 'rustc'],
     Rustup: ['rustup', 'rustc', 'cargo'],
-    Ollama: ['ollama'],
+    Ollama: ['ollama', 'ollama app', 'ollama_llama_server'],
     'Android SDK': ['studio64', 'adb', 'emulator'],
-    'Hugging Face': ['python'],
-    'LM Studio': ['lm studio']
+    'Hugging Face': ['python', 'pythonw', 'hf', 'huggingface-cli'],
+    'LM Studio': ['lm studio', 'lms', 'llmster', 'llama-server']
   }
   const overlaps = Object.keys(sources).some((k) => {
     if (!process.env[k]) return false
@@ -366,14 +431,15 @@ async function destination({ id, folder }) {
     const selected = normalize(folder)
     return selected === base || selected.startsWith(base + '\\') || base.startsWith(selected + '\\')
   })
+  const tool = r.tool === 'LM Studio' ? 'lmStudio' : r.tool
   const migration =
     !limited &&
     !overlaps &&
     r.files > 0 &&
-    Object.hasOwn(sources, r.tool) &&
-    normalize(r.path) === normalize(sources[r.tool]) &&
+    Object.hasOwn(sources, tool) &&
+    matchesSource(tool, r.path) &&
     allowedTarget(folder)
-      ? r.tool
+      ? tool
       : undefined
   return {
     folder: migration && migration !== 'PIP_CACHE_DIR' ? path.join(folder, r.app) : folder,
@@ -385,13 +451,22 @@ async function destination({ id, folder }) {
 }
 // Only the built-in default locations can be migration sources. Environment overrides stay read-only.
 const sources = {
+  OLLAMA_MODELS: path.join(process.env.USERPROFILE || '', '.ollama', 'models'),
+  HF_HUB_CACHE: path.join(process.env.USERPROFILE || '', '.cache', 'huggingface', 'hub'),
+  lmStudio: path.join(process.env.USERPROFILE || '', '.lmstudio', 'models'),
   PIP_CACHE_DIR: path.join(process.env.LOCALAPPDATA || '', 'pip', 'Cache'),
   NPM_CONFIG_CACHE: path.join(process.env.LOCALAPPDATA || '', 'npm-cache'),
   GRADLE_USER_HOME: path.join(process.env.USERPROFILE || '', '.gradle'),
   CARGO_HOME: path.join(process.env.USERPROFILE || '', '.cargo'),
   RUSTUP_HOME: path.join(process.env.USERPROFILE || '', '.rustup')
 }
-const migrationCode = native + '\n' + fs.readFileSync(path.join(__dirname, 'StorageMigration.cs'), 'utf8')
+const legacyLM = path.join(process.env.USERPROFILE || '', '.cache', 'lm-studio', 'models')
+function matchesSource(tool, p) {
+  return [sources[tool], ...(tool === 'lmStudio' ? [legacyLM] : [])].some(
+    (s) => normalize(s) === normalize(p)
+  )
+}
+const migrationCode = '\n' + fs.readFileSync(path.join(__dirname, 'StorageMigration.cs'), 'utf8')
 const migrationScript = fs.readFileSync(path.join(__dirname, 'StorageMigration.ps1'), 'utf8')
 function allowedTarget(folder) {
   if (
@@ -406,6 +481,7 @@ function allowedTarget(folder) {
   const key = normalize(folder)
   const blocked = [
     ...Object.values(sources),
+    legacyLM,
 
     process.env.SystemRoot,
     process.env.ProgramFiles,
@@ -422,14 +498,17 @@ let approved
 async function migrate({ mode, plan }) {
   const variable = plan.variable
   if (!Object.hasOwn(sources, variable)) throw Error('changed')
-  const source = sources[variable]
+  const source = plan.source
+  if (variable === 'lmStudio' && !['copy', 'verify'].includes(mode)) throw Error('changed')
+  if (['OLLAMA_MODELS', 'HF_HUB_CACHE'].includes(variable) && ['review', 'release'].includes(mode))
+    throw Error('changed')
   const selection = approved
   approved = undefined
   if (mode === 'release' && (selection?.variable !== variable || selection.signature !== plan.signature))
     throw Error('changed')
   if (
     !['copy', 'verify', 'review', 'release', 'rollback'].includes(mode) ||
-    normalize(plan.source) !== normalize(source) ||
+    !matchesSource(variable, source) ||
     !allowedTarget(plan.folder)
   )
     throw Error('changed')
@@ -439,7 +518,7 @@ async function migrate({ mode, plan }) {
       !ready ||
       limited ||
       !row?.dir ||
-      row.tool !== variable ||
+      (row.tool === 'LM Studio' ? 'lmStudio' : row.tool) !== variable ||
       row.path !== plan.source ||
       !row.files ||
       row.files !== plan.files ||
@@ -460,11 +539,13 @@ async function migrate({ mode, plan }) {
   let result,
     failure,
     switched = false
-  send({ migration: mode, progress: 0 })
+  let progress = 0,
+    bytesChecked = 0
+  send({ migration: mode, progress })
   await run(
-    compile + migrationScript,
+    'Add-Type -TypeDefinition ($env:MT_CODE+$env:MT_EXTENSION);' + migrationScript,
     {
-      MT_CODE: migrationCode,
+      MT_EXTENSION: migrationCode,
       MT_VARIABLE: variable,
       MT_APPROVED: mode === 'release' ? selection.hash : '',
       MT_SOURCE: source,
@@ -478,14 +559,18 @@ async function migrate({ mode, plan }) {
       const [event, value, count, bytes] = line.split('|')
       if (event === 'path') paths.push(value)
       if (event === 'failed') failure = value
-      if (event === 'progress') send({ migration: mode, progress: Number(value) })
+      if (event === 'bytes' || event === 'progress') {
+        if (event === 'bytes') bytesChecked = Number(value)
+        else progress = Number(value)
+        send({ migration: mode, progress, bytesChecked, bytesTotal: plan.size * 2 })
+      }
       if (event === 'verified') result = { signature: value, eligible: Number(count), reclaim: Number(bytes) }
       if (event === 'active-setting' || event === 'rollback') switched = true
     }
   )
   if (failure) throw Error(failure)
   if (mode !== 'rollback' && !result) throw Error('files')
-  if (mode === 'verify' || mode === 'rollback') {
+  if (variable !== 'lmStudio' && (mode === 'verify' || mode === 'rollback')) {
     if (!switched) throw Error('setting')
     if (mode === 'verify') process.env[variable] = plan.folder
     else delete process.env[variable]
@@ -620,6 +705,9 @@ parentPort.on('message', async ({ id, action, data }) => {
   try {
     let result
     switch (action) {
+      case 'ai':
+        await scan(process.env.USERPROFILE + ' [AI]', true)
+        break
       case 'scan':
         await scan(data)
         break
@@ -642,7 +730,8 @@ parentPort.on('message', async ({ id, action, data }) => {
         await clean(data)
         break
       case 'location':
-        if (!ready || !Number.isInteger(data) || !rows[data]) throw Error('Invalid path')
+        if (!ready || !Number.isInteger(data) || !rows[data] || rows[data].virtual)
+          throw Error('Invalid path')
         result = rows[data]
         break
       default:

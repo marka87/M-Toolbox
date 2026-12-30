@@ -6,9 +6,13 @@ export type Kind =
   | 'cache'
   | 'build'
   | 'logs'
+  | 'runtime'
   | 'dependency'
   | 'model'
   | 'disk'
+  | 'auth'
+  | 'chats'
+  | 'settings'
   | 'protected'
   | 'system'
   | 'candidate'
@@ -35,6 +39,7 @@ export interface StorageRow {
   confidence: 'high' | 'medium' | 'low'
 }
 export interface Snapshot {
+  ai?: boolean
   limited: boolean
   root: string
   time: number
@@ -75,6 +80,9 @@ export interface StoragePage {
   bytes: number
 }
 export const migrationApps = {
+  OLLAMA_MODELS: 'Ollama',
+  HF_HUB_CACHE: 'Hugging Face',
+  lmStudio: 'LM Studio',
   PIP_CACHE_DIR: 'pip',
   GRADLE_USER_HOME: 'Gradle',
   CARGO_HOME: 'Cargo',
@@ -89,12 +97,14 @@ export interface MigrationPlan {
   folder: string
   files: number
   size: number
-  status: 'pending' | 'active' | 'releasing' | 'released' | 'rolledBack'
+  status: 'copied' | 'pending' | 'active' | 'releasing' | 'released' | 'rolledBack'
   signature: string
   eligible: number
   reclaim: number
 }
 export interface StorageState {
+  bytesChecked?: number
+  bytesTotal?: number
   migration?: string
   hashing?: number
   summary?: Snapshot
@@ -121,6 +131,7 @@ export interface Destination {
   migration?: MigrationKey
 }
 export interface StorageAPI {
+  scanAI: () => Promise<void>
   migrations: () => Promise<MigrationPlan[]>
   migrate: (
     variable: MigrationKey,

@@ -30,7 +30,7 @@ jobs:
         run: npm run typecheck
 
       - name: Test storage worker and Windows file safeguards
-        run: node --test tests/storage.test.mjs tests/pip-migration.test.mjs tests/tool-migration.test.mjs
+        run: node --test tests/storage.test.mjs tests/pip-migration.test.mjs tests/tool-migration.test.mjs tests/ai-storage.test.mjs
 
       - name: Build renderer and Electron bundles
         run: npm run build:renderer

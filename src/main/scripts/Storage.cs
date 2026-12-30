@@ -38,6 +38,12 @@ public static partial class Storage {
     static SafeFileHandle Open(string p, bool remove, out Info i, bool read=false) {
         var h = CreateFile(@"\\?\" + p, remove ? 0x80010000u : read ? 0x80000000u : 0x80u, remove ? 0u : read ? 1u : 3u,
                            IntPtr.Zero,3,OpenMetadata,IntPtr.Zero);
+        if(h.IsInvalid) {
+            int error=Marshal.GetLastWin32Error();
+            h.Dispose();
+            if(error==2 || error==3) throw new FileNotFoundException();
+            throw new IOException("Unavailable");
+        }
         if (!GetFileInformationByHandle(h,out i) || (i.attrs & Skip)!=0) {
             h.Dispose();
             throw new IOException("Unavailable or redirected");
@@ -100,6 +106,8 @@ public static partial class Storage {
                     if(Marshal.GetLastWin32Error()!=18) Console.WriteLine("!"+id);
                 } finally { FindClose(find); }
             }
+        } catch(FileNotFoundException) {
+            if(parent!=0 || depth!=0) Console.WriteLine("!"+parent);
         } catch(IOException) { Console.WriteLine("!"+parent); }
     }
     public static string Digest(string p,long size,long date) {
@@ -126,6 +134,15 @@ public static partial class Storage {
                 Console.WriteLine(Directory.GetFileSystemEntries(p).Length);
             }
         });
+    }
+    public static void ScanGroup(string roots) {
+        sequence=1;
+        linked.Clear();
+        foreach(string root in roots.Split('|')) {
+            try { WithParents(root,delegate { Walk(root,root,0,0); }); }
+            catch(FileNotFoundException) { }
+            catch(IOException) { Console.WriteLine("!0"); }
+        }
     }
     public static void Scan(string p) {
         sequence=0;

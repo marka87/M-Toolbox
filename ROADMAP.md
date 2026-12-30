@@ -2,6 +2,7 @@
 
 ## Speicherverwaltung
 
+- [x] KI-Profilscan und geprüfte Modellkopien für Ollama, Hugging Face und LM Studio
 - [x] Lokale Analyse, Tiefenanalyse, Verlaufsvergleich und manuelle Verlagerungsplanung ([Umfang](docs/storage.md))
 - [x] Verifizierte Quarantäne für npm-Protokolle zwischen lokalen NTFS-Laufwerken
 - [x] Automatische Verlagerung des pip-Standardcaches mit Rücksetzen der Pfadeinstellung

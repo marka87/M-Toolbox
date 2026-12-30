@@ -309,16 +309,34 @@ export function StoragePanel({ tab }: { tab: StorageTab }) {
     }
   }, [q, s, tab, view])
   useEffect(() => setTarget(undefined), [row])
+  const scanAI = () => {
+    setError('')
+    api.scanAI().catch(fail)
+  }
   const advice = (r: StorageRow) =>
-    r.kind === 'system'
-      ? t.sysHint
-      : r.kind === 'cache'
-        ? t.cacheHint
-        : r.kind === 'candidate' || r.kind === 'logs'
-          ? t.logHint
-          : r.kind === 'leftover'
-            ? t.leftHint
-            : t.advice
+    r.kind === 'auth'
+      ? t.authHint
+      : r.kind === 'settings'
+        ? t.settingsHint
+        : r.kind === 'chats'
+          ? t.chatHint
+          : r.kind === 'runtime'
+            ? t.runtimeHint
+            : r.kind === 'disk'
+              ? t.diskHint
+              : r.kind === 'model'
+                ? r.app === 'LM Studio'
+                  ? t.lmHint
+                  : t.modelHint
+                : r.kind === 'system'
+                  ? t.sysHint
+                  : r.kind === 'cache'
+                    ? t.cacheHint
+                    : r.kind === 'candidate' || r.kind === 'logs'
+                      ? t.logHint
+                      : r.kind === 'leftover'
+                        ? t.leftHint
+                        : t.advice
   const risk = (r: StorageRow) =>
     r.kind === 'candidate' ? t.low : ['cache', 'logs', 'build'].includes(r.kind) ? t.medium : t.high
   const enter = (r: StorageRow) => {
@@ -337,9 +355,15 @@ export function StoragePanel({ tab }: { tab: StorageTab }) {
       <div className="flex flex-wrap gap-2 items-center">
         {busy ? (
           <>
-            <progress className="accent-fluent-accent" />
+            {state.bytesChecked && state.bytesTotal ? (
+              <progress className="accent-fluent-accent" value={state.bytesChecked} max={state.bytesTotal} />
+            ) : (
+              <progress className="accent-fluent-accent" />
+            )}
             {state.migration ? t.migrationProgress : hashing ? t.duplicates : t.scanning} ·{' '}
-            {state.progress ?? state.hashing ?? 0}{' '}
+            {state.bytesChecked && state.bytesTotal
+              ? fmt(state.bytesChecked) + ' / ' + fmt(state.bytesTotal)
+              : (state.progress ?? state.hashing ?? 0)}{' '}
             <button className={button} onClick={() => api.cancel().catch(fail)}>
               {t.stop}
             </button>
@@ -349,8 +373,13 @@ export function StoragePanel({ tab }: { tab: StorageTab }) {
             {t.scan}
           </button>
         )}
+        {!busy && tab !== 'history' && (
+          <button className={button} onClick={scanAI} title={t.aiHint}>
+            {t.aiScan}
+          </button>
+        )}
         <button className={button} onClick={() => window.mToolbox.cleanup.openStorageSense().catch(fail)}>
-          {t.settings}
+          {t.windowsSettings}
         </button>
         {s && (
           <span className="text-fluent-muted">
@@ -384,22 +413,26 @@ export function StoragePanel({ tab }: { tab: StorageTab }) {
             open={plans.length === 1 || review?.variable === plan.variable}
           >
             <summary className="font-semibold cursor-pointer">
-              {migrationApps[plan.variable]} · {plan.variable} ·{' '}
-              {plan.status === 'rolledBack'
-                ? t.migrationReset
-                : plan.status === 'active'
-                  ? t.migrationActive
-                  : plan.status === 'released'
-                    ? t.migrationReleased
-                    : t.migrationPending}
+              {migrationApps[plan.variable]} · {plan.variable !== 'lmStudio' && plan.variable + ' · '}
+              {plan.status === 'copied'
+                ? t.lmCopied
+                : plan.status === 'rolledBack'
+                  ? t.migrationReset
+                  : plan.status === 'active'
+                    ? t.migrationActive
+                    : plan.status === 'released'
+                      ? t.migrationReleased
+                      : t.migrationPending}
             </summary>
             <p className="break-all select-text">
               {plan.source} → {plan.folder} · {plan.files} {t.files} · {fmt(plan.size)}
             </p>
             <p>
-              {t.migrationRestart} {plan.variable === 'CARGO_HOME' && t.cargoPath}
+              {plan.variable === 'lmStudio' ? t.lmHint : t.migrationRestart}{' '}
+              {plan.variable === 'CARGO_HOME' && t.cargoPath}
+              {['OLLAMA_MODELS', 'HF_HUB_CACHE'].includes(plan.variable) && t.modelHint}
             </p>
-            {plan.status !== 'rolledBack' && (
+            {plan.status !== 'rolledBack' && plan.status !== 'copied' && (
               <button className={button} onClick={() => migrate(plan.variable, 'rollback')}>
                 {t.migrationUndo}
               </button>
@@ -434,9 +467,22 @@ export function StoragePanel({ tab }: { tab: StorageTab }) {
       ) : (
         <>
           <p className="break-all">
-            {s.root} {s.limited && <b className="text-amber-500">{t.limit}</b>}{' '}
-            {!s.inventory && t.noInventory} {s.skipped > 0 && t.partial}
+            {s.ai ? t.aiHint : s.root} {s.limited && <b className="text-amber-500">{t.limit}</b>}{' '}
+            {!s.ai && !s.inventory && t.noInventory} {s.skipped > 0 && t.partial}
           </p>
+          {s.ai && tab === 'deep' && (
+            <div className="flex flex-wrap gap-2">
+              {Object.entries(s.apps).map(([app, n]) => (
+                <button
+                  key={app}
+                  className={q.search === app ? primary : button}
+                  onClick={() => change({ search: q.search === app ? '' : app })}
+                >
+                  {app} · {fmt(n)}
+                </button>
+              ))}
+            </div>
+          )}
           {tab === 'move' && (
             <p className="text-fluent-muted">
               {t.migrationIntro} {t.guide} · {t.steps}
@@ -512,7 +558,10 @@ export function StoragePanel({ tab }: { tab: StorageTab }) {
                   <span className="truncate" title={page.folder}>
                     {page.folder}
                   </span>
-                  <button className={button} onClick={() => scan(q.folder)}>
+                  <button
+                    className={button}
+                    onClick={() => (s.ai && q.folder === 0 ? scanAI() : scan(q.folder))}
+                  >
                     <RefreshCw size={13} />
                     {t.rescan}
                   </button>
@@ -568,13 +617,20 @@ export function StoragePanel({ tab }: { tab: StorageTab }) {
                       {target.free < row.size && <p className="text-amber-500">{t.insufficient}</p>}
                       <p>{target.running.length ? t.running + ' ' + target.running.join(', ') : t.verify}</p>
                       {target.migration &&
-                        !plans.some((p) => p.variable === target.migration && p.status !== 'rolledBack') && (
+                        !plans.some(
+                          (p) =>
+                            p.variable === target.migration &&
+                            p.status !== 'rolledBack' &&
+                            p.status !== 'copied'
+                        ) && (
                           <button
                             className={primary}
                             disabled={target.occupied || target.free < row.size || !!target.running.length}
                             onClick={() => target.migration && migrate(target.migration, 'copy')}
                           >
-                            {t.migrationCopy} · {target.migration}
+                            {target.migration === 'lmStudio'
+                              ? t.lmCopy
+                              : t.migrationCopy + ' · ' + target.migration}
                           </button>
                         )}
                     </div>
