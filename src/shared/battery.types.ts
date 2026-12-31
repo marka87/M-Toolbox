@@ -14,9 +14,9 @@ export interface BatteryInfo {
   remainingSeconds: number
   designCapacityMWh: number
   fullChargeCapacityMWh: number
-  healthPercent: number
-  wearLevelPercent: number
-  healthRating: 'Exzellent' | 'Gut' | 'Mäßig' | 'Kritisch'
+  healthPercent: number | null
+  wearLevelPercent: number | null
+  healthRating: 'Exzellent' | 'Gut' | 'Mäßig' | 'Kritisch' | null
   cycleCount: number
   manufacturer: string
   modelId: string
@@ -33,6 +33,8 @@ export interface BatteryInfo {
 
 export interface BatteryReportResult {
   success: boolean
+  snapshot?: boolean
+  serviceDisabled?: boolean
   filePath?: string
   error?: string
 }

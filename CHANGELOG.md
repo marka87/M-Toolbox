@@ -2,6 +2,12 @@
 
 Alle wichtigen Änderungen an M-Toolbox werden hier dokumentiert. Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1.1.0/) und Semantic Versioning.
 
+## [2.9.5] - 2026-12-31
+
+### Behoben
+
+- Batterie-Manager liest Kapazitäten auch bei ausgefallenem Windows-Bericht über WMI und kennzeichnet fehlende Gesundheitswerte. Bei Windows-Fehlern öffnet sich ein HTML-Kurzbericht ohne Verlauf.
+
 ## [2.9.4] - 2026-12-30
 
 ### Hinzugefügt

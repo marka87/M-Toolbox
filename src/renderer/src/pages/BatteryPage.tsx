@@ -20,6 +20,7 @@ import { Card } from '../components/ui/Card'
 import { useTranslation } from '../i18n/LanguageContext'
 
 function formatMWh(mwh: number): string {
+  if (!mwh) return "–"
   if (mwh >= 1000) {
     return `${(mwh / 1000).toFixed(1)} Wh`
   }
@@ -173,7 +174,9 @@ export const BatteryPage: React.FC = () => {
             )}
             <span>
               {reportResult.success
-                ? t.battery.reportSuccess.replace('{path}', reportResult.filePath || '')
+                ? (reportResult.snapshot
+                    ? reportResult.serviceDisabled ? t.battery.disabledReport : t.battery.shortReport
+                    : t.battery.reportSuccess).replace('{path}', reportResult.filePath || '')
                 : t.battery.reportError.replace('{error}', reportResult.error || '')}
             </span>
           </div>
@@ -333,6 +336,9 @@ export const BatteryPage: React.FC = () => {
                 <span className="text-xs font-semibold uppercase tracking-wider text-fluent-muted">
                   {t.battery.healthCapacityTitle}
                 </span>
+                {info.healthPercent == null ? (
+                  <span className="text-xs text-slate-400">{t.battery.healthUnknown}</span>
+                ) : (
                 <span
                   className={`text-xs px-2.5 py-0.5 rounded-full font-semibold border ${
                     info.healthRating === 'Exzellent'
@@ -344,6 +350,7 @@ export const BatteryPage: React.FC = () => {
                 >
                   {info.healthRating} ({info.healthPercent} %)
                 </span>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-4">
@@ -365,6 +372,7 @@ export const BatteryPage: React.FC = () => {
               </div>
 
               {/* Capacity Comparison Bar */}
+              {info.healthPercent != null && (
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-[11px] text-fluent-muted">
                   <span>{t.battery.capacityRetention} <b className="text-emerald-400">{info.healthPercent}%</b></span>
@@ -383,6 +391,7 @@ export const BatteryPage: React.FC = () => {
                   />
                 </div>
               </div>
+              )}
             </Card>
           </div>
 

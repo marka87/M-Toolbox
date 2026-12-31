@@ -899,7 +899,7 @@ export class TelemetryService {
       if (staticData && staticData.designCapacityMWh > 0) {
         this.hasBatteryHardware = true
         this.cache.battery.hasBattery = true
-        this.cache.battery.healthPercent = staticData.healthPercent
+        this.cache.battery.healthPercent = staticData.healthPercent ?? undefined
       } else {
         this.cache.battery.healthPercent = undefined
       }

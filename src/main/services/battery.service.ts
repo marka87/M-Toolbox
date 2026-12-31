@@ -2,7 +2,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 import * as os from 'os'
 import { shell } from 'electron'
-import { execAsync } from '../utils/exec'
+import { execAsync, execFileAsync } from '../utils/exec'
 import { powershellService } from './powershell.service'
 import { powerShellWorker } from './powershell-worker.service'
 import type {
@@ -14,9 +14,9 @@ import type {
 export interface CachedStaticData {
   designCapacityMWh: number
   fullChargeCapacityMWh: number
-  healthPercent: number
-  wearLevelPercent: number
-  healthRating: 'Exzellent' | 'Gut' | 'Mäßig' | 'Kritisch'
+  healthPercent: number | null
+  wearLevelPercent: number | null
+  healthRating: 'Exzellent' | 'Gut' | 'Mäßig' | 'Kritisch' | null
   cycleCount: number
   manufacturer: string
   modelId: string
@@ -107,13 +107,17 @@ export class BatteryService {
 
     const xmlPath = path.join(os.tmpdir(), `mtoolbox_bat_${Date.now()}.xml`)
     try {
-      await execAsync(`powercfg /batteryreport /output "${xmlPath}" /xml`, { timeout: 6000, windowsHide: true })
-      if (!fs.existsSync(xmlPath)) {
-        return null
+      let xmlContent = ''
+      try {
+        await execFileAsync('powercfg.exe', ['/batteryreport', '/output', xmlPath, '/xml'], {
+          timeout: 6000, windowsHide: true
+        })
+        xmlContent = await fs.promises.readFile(xmlPath, 'utf-8')
+      } catch {
+        // The Windows report may require a disabled service. Query WMI independently.
+      } finally {
+        await fs.promises.unlink(xmlPath).catch(() => {})
       }
-
-      const xmlContent = await fs.promises.readFile(xmlPath, 'utf-8')
-      await fs.promises.unlink(xmlPath).catch(() => {})
 
       // Extract the first <Battery> block to avoid conflicting outer XML nodes
       const batteryBlockMatch = xmlContent.match(/<Battery>([\s\S]*?)<\/Battery>/i)
@@ -144,10 +148,11 @@ export class BatteryService {
         try {
           const wmiPs = `
             $fullWmi = (Get-CimInstance -Namespace root/wmi -ClassName BatteryFullChargedCapacity -ErrorAction SilentlyContinue | Select-Object -First 1).FullChargedCapacity
-            $bWmi = Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1
+            $design = (Get-CimInstance -Namespace root/wmi -ClassName BatteryStaticData -ErrorAction SilentlyContinue | Select-Object -First 1).DesignedCapacity
+            if (!$design) { $design = (Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1).DesignCapacity }
             [PSCustomObject]@{
               Full = [int64]$fullWmi
-              Design = if ($bWmi) { [int64]$bWmi.DesignCapacity } else { 0 }
+              Design = [int64]$design
             } | ConvertTo-Json -Compress
           `
           const wmiRaw = await powershellService.runPowerShell(wmiPs, 2500)
@@ -159,14 +164,15 @@ export class BatteryService {
         } catch {}
       }
 
+      const known = design > 0 && full > 0
       let health = 100
       let wear = 0
-      if (design > 0 && full > 0) {
+      if (known) {
         health = Math.min(100, Math.round((full / design) * 1000) / 10)
         wear = Math.max(0, Math.round((100 - health) * 10) / 10)
       }
 
-      let rating: 'Exzellent' | 'Gut' | 'Mäßig' | 'Kritisch' = 'Exzellent'
+      let rating: 'Exzellent' | 'Gut' | 'Mäßig' | 'Kritisch' | null = 'Exzellent'
       if (health < 50) rating = 'Kritisch'
       else if (health < 70) rating = 'Mäßig'
       else if (health < 85) rating = 'Gut'
@@ -174,9 +180,9 @@ export class BatteryService {
       const data: CachedStaticData = {
         designCapacityMWh: design,
         fullChargeCapacityMWh: full,
-        healthPercent: health,
-        wearLevelPercent: wear,
-        healthRating: rating,
+        healthPercent: known ? health : null,
+        wearLevelPercent: known ? wear : null,
+        healthRating: known ? rating : null,
         cycleCount: cycles,
         manufacturer: mfg,
         modelId: id,
@@ -381,9 +387,9 @@ export class BatteryService {
       remainingSeconds,
       designCapacityMWh: staticData?.designCapacityMWh || 0,
       fullChargeCapacityMWh: staticData?.fullChargeCapacityMWh || 0,
-      healthPercent: staticData?.healthPercent || 100,
-      wearLevelPercent: staticData?.wearLevelPercent || 0,
-      healthRating: staticData?.healthRating || 'Exzellent',
+      healthPercent: staticData?.healthPercent ?? null,
+      wearLevelPercent: staticData?.wearLevelPercent ?? null,
+      healthRating: staticData?.healthRating ?? null,
       cycleCount: staticData?.cycleCount || 0,
       manufacturer: staticData?.manufacturer || 'Unbekannt',
       modelId: staticData?.modelId || (hasBattery ? 'Interner Akku' : 'Keiner'),
@@ -410,9 +416,9 @@ export class BatteryService {
       remainingSeconds: -1,
       designCapacityMWh: this.staticCache?.designCapacityMWh || 0,
       fullChargeCapacityMWh: this.staticCache?.fullChargeCapacityMWh || 0,
-      healthPercent: this.staticCache?.healthPercent || 100,
-      wearLevelPercent: this.staticCache?.wearLevelPercent || 0,
-      healthRating: this.staticCache?.healthRating || 'Exzellent',
+      healthPercent: this.staticCache?.healthPercent ?? null,
+      wearLevelPercent: this.staticCache?.wearLevelPercent ?? null,
+      healthRating: this.staticCache?.healthRating ?? null,
       cycleCount: this.staticCache?.cycleCount || 0,
       manufacturer: this.staticCache?.manufacturer || 'Unbekannt',
       modelId: this.staticCache?.modelId || 'Interner Akku',
@@ -447,19 +453,41 @@ export class BatteryService {
    * Generates detailed Windows HTML Battery Report and opens it in browser
    */
   public async generateHtmlReport(): Promise<BatteryReportResult> {
-    const reportPath = path.join(
-      os.homedir(),
-      `Akkubericht-${new Date().toISOString().slice(0, 10)}.html`
-    )
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+    let reportPath = path.join(os.homedir(), `Akkubericht-${stamp}.html`)
+    let snapshot = false
+    let serviceDisabled = false
     try {
-      await execAsync(`powercfg /batteryreport /output "${reportPath}"`, { timeout: 8000 })
-      if (fs.existsSync(reportPath)) {
-        await shell.openPath(reportPath)
-        return { success: true, filePath: reportPath }
+      try {
+        await execFileAsync('powercfg.exe', ['/batteryreport', '/output', reportPath], {
+          timeout: 8000, windowsHide: true
+        })
+        if (!(await fs.promises.stat(reportPath)).size) throw new Error('Empty report')
+      } catch (error) {
+        serviceDisabled = /0x422\b/i.test(String(error))
+        const info = await this.getBatteryInfo()
+        if (!info.hasBattery) return { success: false, error: 'Kein Akku erkannt.' }
+        snapshot = true
+        reportPath = path.join(os.homedir(), `Akku-Kurzbericht-${stamp}.html`)
+        const capacity = (value: number) => value > 0 ? `${value} mWh` : '–'
+        const html = `<!doctype html><html lang="de"><meta charset="utf-8">
+<title>M-Toolbox · Akku-Kurzbericht</title>
+<style>body{font:16px system-ui;margin:6vh auto;max-width:42rem;padding:1rem}dt{color:#456}dd{margin:0 0 1rem;font-weight:bold}</style>
+<h1>Akku-Kurzbericht</h1><p>M-Toolbox · ${new Date().toLocaleString('de-DE')}</p>
+<p>Der Windows-Bericht ist nicht verfügbar. ${serviceDisabled ? 'Ein benötigter Dienst ist deaktiviert (0x422).' : ''}
+Diese Momentaufnahme enthält keinen Verlauf. Ein Strich kennzeichnet fehlende Messwerte.</p>
+<dl><dt>Ladestand</dt><dd>${info.chargePercent} %</dd>
+<dt>Auslegungskapazität</dt><dd>${capacity(info.designCapacityMWh)}</dd>
+<dt>Aktuelle Vollkapazität</dt><dd>${capacity(info.fullChargeCapacityMWh)}</dd>
+<dt>Kapazitätserhalt</dt><dd>${info.healthPercent == null ? '–' : info.healthPercent + ' %'}</dd>
+<dt>Spannung</dt><dd>${info.voltageV > 0 ? info.voltageV + ' V' : '–'}</dd></dl></html>`
+        await fs.promises.writeFile(reportPath, html, { flag: 'wx' })
       }
-      return { success: false, error: 'Bericht konnte nicht auf der Festplatte erstellt werden.' }
-    } catch (err: any) {
-      return { success: false, error: err?.message || 'Fehler beim Generieren des Akkuberichts.' }
+      const error = await shell.openPath(reportPath)
+      if (error) return { success: false, error }
+      return { success: true, filePath: reportPath, snapshot, serviceDisabled }
+    } catch {
+      return { success: false, error: 'Akkubericht konnte nicht gespeichert oder geöffnet werden.' }
     }
   }
 }
