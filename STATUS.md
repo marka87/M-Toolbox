@@ -2,9 +2,9 @@
 
 Übergabe für den nächsten Agenten (Codex). Verbindliche Regeln stehen in [CLAUDE.md](CLAUDE.md) und [AGENT_GUIDE.md](AGENT_GUIDE.md) (Abschnitt 2 „Tabus“). Diese Datei fasst den Stand zusammen und nennt, was offen ist.
 
-## Update 2.9.5 · 2026-12-31
+## Update 2.9.6 · 2026-12-31
 
-Bei Ausfall von powercfg nutzt der Batterie-Manager WMI und einen lokalen HTML-Kurzbericht. Windows-Dienste bleiben unverändert.
+Seit 2.9.6 nutzt der Batterie-Manager bei Ausfall von powercfg die Windows-Runtime, ersatzweise WMI, und einen lokalen HTML-Kurzbericht. Windows-Dienste bleiben unverändert.
 
 ## Update 2.9.4 · 2026-12-30
 

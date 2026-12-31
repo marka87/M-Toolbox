@@ -9,13 +9,13 @@ const { code } = transformSync(readFileSync('src/main/services/battery.service.t
   loader: 'ts', format: 'cjs'
 })
 
-function fixture(disabled) {
+function fixture(disabled, design = 0) {
   const files = new Map()
   const shell = { openPath: async () => '' }
   const mocks = {
     electron: { shell },
     './powershell-worker.service': {},
-    './powershell.service': { powershellService: { runPowerShell: async () => '{"Full":68450,"Design":0}' } },
+    './powershell.service': { powershellService: { runPowerShell: async () => JSON.stringify({ Full: 68450, Design: design }) } },
     '../utils/exec': {
       async execFileAsync(_, args) {
         if (disabled) throw new Error('0x422')
@@ -58,4 +58,14 @@ test('native report takes priority and shell errors are reported', async () => {
   assert.equal(files.get(result.filePath), 'Windows')
   shell.openPath = async () => 'No browser'
   assert.equal((await service.generateHtmlReport()).success, false)
+})
+
+test('WinRT capacity pair restores health when powercfg fails', async () => {
+  const { service, files } = fixture(true, 83000)
+  const data = await service.getStaticBatteryData()
+  assert.equal(data.healthPercent, 82.5)
+  assert.equal(data.wearLevelPercent, 17.5)
+  service.getBatteryInfo = async () => ({ ...data, hasBattery: true, chargePercent: 53 })
+  const result = await service.generateHtmlReport()
+  assert.match(files.get(result.filePath), /82.5 %/)
 })

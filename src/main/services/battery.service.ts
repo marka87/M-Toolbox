@@ -146,7 +146,17 @@ export class BatteryService {
       // Optional fallback if design or full charge capacity is 0 from XML
       if (design === 0 || full === 0) {
         try {
-          const wmiPs = `
+          const capacityScript = `
+            try {
+              $report = [Windows.Devices.Power.Battery,Windows.Devices.Power,ContentType=WindowsRuntime]::AggregateBattery.GetReport()
+              if ($report.DesignCapacityInMilliwattHours -gt 0 -and $report.FullChargeCapacityInMilliwattHours -gt 0) {
+                [PSCustomObject]@{
+                  Design = $report.DesignCapacityInMilliwattHours
+                  Full = $report.FullChargeCapacityInMilliwattHours
+                } | ConvertTo-Json -Compress
+                return
+              }
+            } catch {}
             $fullWmi = (Get-CimInstance -Namespace root/wmi -ClassName BatteryFullChargedCapacity -ErrorAction SilentlyContinue | Select-Object -First 1).FullChargedCapacity
             $design = (Get-CimInstance -Namespace root/wmi -ClassName BatteryStaticData -ErrorAction SilentlyContinue | Select-Object -First 1).DesignedCapacity
             if (!$design) { $design = (Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1).DesignCapacity }
@@ -155,11 +165,17 @@ export class BatteryService {
               Design = [int64]$design
             } | ConvertTo-Json -Compress
           `
-          const wmiRaw = await powershellService.runPowerShell(wmiPs, 2500)
-          if (wmiRaw && wmiRaw.trim()) {
-            const wmiParsed = JSON.parse(wmiRaw.trim())
-            if (design === 0 && wmiParsed.Design > 0) design = Number(wmiParsed.Design)
-            if (full === 0 && wmiParsed.Full > 0) full = Number(wmiParsed.Full)
+          const raw = await powershellService.runPowerShell(capacityScript, 3500)
+          if (raw?.trim()) {
+            const { Design, Full } = JSON.parse(raw)
+            // Keep aggregate capacities together, even if XML reported one battery.
+            if (Design > 0 && Full > 0) {
+              design = Number(Design)
+              full = Number(Full)
+            } else if (!design && !full) {
+              design = Number(Design) || 0
+              full = Number(Full) || 0
+            }
           }
         } catch {}
       }
